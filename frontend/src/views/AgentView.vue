@@ -3,54 +3,35 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { chat, getAgentConfig, history, undo, type AgentConfig, type AgentMessage } from '../api/agent'
 import { toImageDataUrl } from '../lib/image'
+import {
+  draft,
+  elapsed,
+  error,
+  image,
+  messages,
+  sending,
+  shouldLoadHistory,
+  startTimer,
+  stopTimer,
+  undoNote,
+} from './agent-chat-store'
 
 const router = useRouter()
 
 const config = ref<AgentConfig | null>(null)
-/**
- * 界面上的消息。
- *
- * 比后端的 `AgentMessage` 多两样**只该活在前端**的东西：
- *
- * - `image`：这条消息附带的图片（data URL）。后端只存文字，所以刷新页面后
- *   图片会消失 —— 这是已知的取舍，不是 bug。但**本次会话里必须看得见自己发了哪张图**：
- *   原来把 data URL 直接丢掉、只留一个「（图片）」字样，用户没法确认发的是不是那张。
- * - `elapsedMs`：这一轮模型用了多久。用户问「思考时间」，而「正在想…」三个字
- *   让人不知道是在算还是卡了。
- */
-interface UiMessage extends AgentMessage {
-  image?: string
-  elapsedMs?: number
-}
 
-const messages = ref<UiMessage[]>([])
+
 
 /** 本轮已经想了多久（秒）。发送期间每 100ms 刷一次。 */
-const elapsed = ref(0)
-let elapsedTimer: ReturnType<typeof setInterval> | undefined
 
-function startTimer() {
-  const began = Date.now()
-  elapsed.value = 0
-  stopTimer()
-  elapsedTimer = setInterval(() => {
-    elapsed.value = (Date.now() - began) / 1000
-  }, 100)
-}
 
-function stopTimer() {
-  if (elapsedTimer !== undefined) {
-    clearInterval(elapsedTimer)
-    elapsedTimer = undefined
-  }
-}
-const draft = ref('')
+
 /** 已选好、已压好的图片（data URL）。发出去之后清空。 */
-const image = ref<string | null>(null)
+
 const fileInput = ref<HTMLInputElement | null>(null)
-const sending = ref(false)
-const error = ref<string | null>(null)
-const undoNote = ref<string | null>(null)
+
+
+
 const scroller = ref<HTMLElement | null>(null)
 
 const configured = computed(() => config.value?.configured === true)
@@ -82,7 +63,9 @@ async function scrollToBottom() {
 async function load() {
   try {
     config.value = await getAgentConfig()
-    if (configured.value) {
+    // **只在本地没有对话时才拉**：切回来时后端可能还没写完回答，
+    // 这时拉到的正是「只有用户那条」，会把进行中的一轮冲掉。
+    if (configured.value && shouldLoadHistory()) {
       messages.value = await history()
       await scrollToBottom()
     }
@@ -168,27 +151,8 @@ async function doUndo() {
   }
 }
 
-/**
- * 把后端保存的对话拉回来。
- *
- * **不拉的话切一次页面就没了**：`messages` 是组件内的 ref，路由一换组件卸载，
- * 历史连同上下文全清空。2026-10-25 用户报的就是这个。
- *
- * 后端一直在存（`GET /api/agent/history`），只是界面从来没读过它。
- */
-async function loadHistory() {
-  try {
-    const h = await history()
-    messages.value = h.map((m) => ({ ...m }))
-    await scrollToBottom()
-  } catch {
-    // 读不到历史不该拦住新对话：静默从空开始，比弹一个错让人以为「坏了」好
-  }
-}
-
 onMounted(() => {
   void load()
-  void loadHistory()
 })
 
 onUnmounted(stopTimer)

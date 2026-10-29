@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { resetChatState } from './agent-chat-store'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
@@ -59,6 +60,8 @@ async function mountAt(component: unknown) {
 }
 
 beforeEach(() => {
+  // 对话状态住在模块作用域，不清会从上一个用例漏过来
+  resetChatState()
   invokeMock.mockReset()
 })
 
