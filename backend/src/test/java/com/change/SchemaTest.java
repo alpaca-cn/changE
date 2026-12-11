@@ -47,6 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 精确指出「哪一条约束没了」；后者已经在验收里逐条实测过。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 class SchemaTest {
 
     @Autowired
@@ -56,7 +57,9 @@ class SchemaTest {
             "exercise", "workout_session", "session_exercise", "workout_set",
             "muscle_group", "exercise_muscle",
             "food", "food_portion", "meal", "meal_item",
-            "photo", "body_metric", "chat_session", "chat_message", "change_log");
+            "photo", "body_metric", "chat_session", "chat_message", "change_log",
+            "app_user"
+    );
 
     @Test
     void all_fifteen_tables_exist() {
@@ -140,7 +143,7 @@ class SchemaTest {
                 "id", "exercise_id", "muscle_group_id", "role"));
         expectedColumns.put("workout_session", List.of(
                 "id", "session_date", "started_at", "ended_at", "title", "perceived_state",
-                "note", "source_routine_day_id"));
+                "note", "source_routine_day_id", "user_id"));
         expectedColumns.put("session_exercise", List.of(
                 "id", "session_id", "exercise_id", "order_index", "note", "superset_group"));
         expectedColumns.put("workout_set", List.of(
@@ -149,27 +152,29 @@ class SchemaTest {
                 "target_weight", "target_reps"));
         expectedColumns.put("food", List.of(
                 "id", "name_zh", "name_en", "source", "kcal_per100", "protein_per100",
-                "carb_per100", "fat_per100", "fiber_per100", "sodium_per100"));
+                "carb_per100", "fat_per100", "fiber_per100", "sodium_per100", "user_id"));
         expectedColumns.put("food_portion", List.of(
                 "id", "food_id", "unit_name", "grams"));
         expectedColumns.put("photo", List.of(
-                "id", "taken_on", "rel_path", "sha256", "width", "height", "kind", "note"));
+                "id", "taken_on", "rel_path", "sha256", "width", "height", "kind", "note", "user_id"));
         expectedColumns.put("meal", List.of(
-                "id", "meal_date", "slot", "eaten_at", "note", "photo_id"));
+                "id", "meal_date", "slot", "eaten_at", "note", "photo_id", "user_id"));
         expectedColumns.put("meal_item", List.of(
                 "id", "meal_id", "food_id", "order_index", "amount", "unit_name", "grams",
                 "origin"));
         expectedColumns.put("body_metric", List.of(
-                "id", "measured_on", "metric_type", "value", "unit", "note"));
+                "id", "measured_on", "metric_type", "value", "unit", "note", "user_id"));
         expectedColumns.put("chat_session", List.of(
-                "id", "title", "created_at"));
+                "id", "title", "created_at", "user_id"));
         expectedColumns.put("chat_message", List.of(
-                "id", "session_id", "role", "content", "tool_calls", "created_at"));
+                "id", "session_id", "role", "content", "tool_calls", "created_at", "user_id"));
         expectedColumns.put("change_log", List.of(
                 "id", "changed_at", "origin", "action", "target_table", "target_id",
-                "before_json", "after_json", "chat_session_id", "undone"));
+                "before_json", "after_json", "chat_session_id", "undone", "user_id"));
 
         // 双侧收口：EXPECTED 与这里的键集合必须一致，少写一张表也会红。
+        // V13：账号表
+        expectedColumns.put("app_user", List.of("id", "email", "password_hash", "nickname", "role", "enabled", "created_at"));
         assertThat(expectedColumns.keySet())
                 .as("列快照必须覆盖全部十五张表")
                 .containsExactlyInAnyOrderElementsOf(EXPECTED);
@@ -210,6 +215,9 @@ class SchemaTest {
         // 现在改由三条 CHECK 守（见下面 constraint_snapshot 里的逐条断言）。
         expectedNotNull.put("change_log", List.of(
                 "changed_at", "origin", "action", "target_table", "target_id", "undone"));
+        // V13：account 表的非空列。nickname 可空（注册时允许不填）。
+        expectedNotNull.put("app_user", List.of(
+                "email", "password_hash", "role", "enabled", "created_at"));
 
         assertThat(expectedNotNull.keySet())
                 .as("NOT NULL 快照必须覆盖全部十五张表")
@@ -256,6 +264,19 @@ class SchemaTest {
         expected.put("ux_food_portion", "UNIQUE");
         expected.put("ux_photo_sha", "UNIQUE");
         expected.put("ix_photo_kind_date", "NOT UNIQUE");
+        // V14：多用户的隔离索引。每个查询都会带 WHERE user_id = ?，
+        // 没有这些索引会退化成全表扫。
+        expected.put("idx_ws_user", "NOT UNIQUE");
+        expected.put("idx_meal_user", "NOT UNIQUE");
+        expected.put("idx_metric_user", "NOT UNIQUE");
+        expected.put("idx_photo_user", "NOT UNIQUE");
+        expected.put("idx_cs_user", "NOT UNIQUE");
+        expected.put("idx_cm_user", "NOT UNIQUE");
+        expected.put("idx_cl_user", "NOT UNIQUE");
+        expected.put("idx_food_user", "NOT UNIQUE");
+        // V13：邮箱唯一。NOCASE 排序规则让 A@b.com 与 a@b.com 冲突，
+        // 否则会出现两个账号而「找回密码」只命中其中之一。
+        expected.put("ux_app_user_email", "UNIQUE");
         expected.put("ix_meal_date", "NOT UNIQUE");
         expected.put("ix_meal_item_meal", "NOT UNIQUE");
         expected.put("ix_body_metric_type_date", "NOT UNIQUE");

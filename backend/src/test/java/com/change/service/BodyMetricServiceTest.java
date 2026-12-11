@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * {@code @Transactional} 由「一次写入 + 一条审计行」同生共死这条断言间接守着。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @Transactional
 class BodyMetricServiceTest {
 

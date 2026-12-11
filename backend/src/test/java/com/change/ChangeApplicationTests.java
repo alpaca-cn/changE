@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 用 RANDOM_PORT / 显式绑定覆盖；本测试只关心「换个工作目录也不换库」这条约定。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 class ChangeApplicationTests {
 
     @Autowired

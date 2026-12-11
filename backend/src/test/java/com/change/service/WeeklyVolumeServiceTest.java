@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 用例用固定日期而不是「今天」，否则测试会随运行日期换周、结果漂移。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @Transactional
 class WeeklyVolumeServiceTest {
 

@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** 周容量端点：日期参数解析 + 17 块肌群的形状。具体数值由 WeeklyVolumeServiceTest 覆盖。 */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @AutoConfigureMockMvc
 class VolumeControllerTest {
 

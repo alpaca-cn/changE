@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>所以这里的用例守的是**它真的写了库**，而不只是返回了一句「好的」。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 class CreateFoodToolTest {
 
     /** 每次运行唯一的后缀。见类注释里关于「测试跑在真库上」的说明。 */

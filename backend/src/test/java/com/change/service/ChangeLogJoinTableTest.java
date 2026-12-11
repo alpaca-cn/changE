@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 于是「凭日志重建状态」做不到——undo 会级联删掉那 3 行，而日志里没有东西让它们回来。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 class ChangeLogJoinTableTest {
 
     @Autowired ChangeLogService changeLog;

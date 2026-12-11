@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * - （原有的 PRAGMA 哨兵不变。）
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 class MigrationTest {
 
     @Autowired
@@ -171,7 +172,11 @@ class MigrationTest {
                         // V11（子部位：parent_en 列 + 10 行）—— 如约变红后钉进来
                         "11:-376890776",
                         // V12（2D 区域下放到子部位，由 region-inventory.json 生成）
-                        "12:-1079453085");
+                        "12:-1079453085",
+                        // V13（账号表 app_user）
+                        "13:392815137",
+                        // V14（多用户：8 张表加 user_id）
+                        "14:82312049");
     }
 
     private String readMigration(String fileName) {

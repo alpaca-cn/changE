@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 顺序错了这里就是 0 行被写入。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @TestPropertySource(properties = {
         "change.exercise.import-on-startup=true",
         "spring.datasource.url=jdbc:sqlite:${user.dir}/target/data/name-zh-runner.db"

@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * {@code NutritionControllerTest} 里那条（它用独立库文件、真的提交）。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @Transactional
 class NutritionServiceTest {
 

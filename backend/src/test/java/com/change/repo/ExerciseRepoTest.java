@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 断言一律按 id 收口（contains / doesNotContain），不假设库里只有本测试建的行。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @Transactional
 class ExerciseRepoTest {
 

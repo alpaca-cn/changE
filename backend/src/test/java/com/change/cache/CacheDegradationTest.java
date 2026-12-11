@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  * 如果将来要合并它，请把 enabled=true 挪进别的上下文测试里。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @TestPropertySource(properties = {
         "change.redis.enabled=true",
         "spring.data.redis.host=127.0.0.1",

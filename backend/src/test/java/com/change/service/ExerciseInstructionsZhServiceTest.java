@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>@Transactional：每条测试跑完回滚，不给共享库留行（{@code name_en} 有唯一索引）。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @Transactional
 class ExerciseInstructionsZhServiceTest {
 

@@ -14,7 +14,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 三层嵌套（训练 → 动作 → 组）在真实库上的落盘/读回验证。
  *
- * <p>为什么是 @SpringBootTest 而不是 @DataJpaTest：这里要验证的正是「实体映射与 Flyway 建出来的
+ * <p>为什么是 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test") 而不是 @DataJpaTest：这里要验证的正是「实体映射与 Flyway 建出来的
  * schema 是否一致」——ddl-auto=validate 会在上下文启动时校验，映射错了这一整个类根本起不来。
  * @DataJpaTest 会换成内存库或自建 schema，就绕开了这一层。
  *

@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * **显式传 agent 要真的落进库**（新路径不能只是收下参数然后丢掉）。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @Transactional   // 跑完回滚，不给共享库留行（与 WorkoutServiceTest 一致）
 class AgentOriginTest {
 

@@ -48,6 +48,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 「不给 date 时默认今天」那一条是唯一的例外，它本来就是在测这个默认值。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:sqlite:${user.dir}/target/data/body-map-service.db"
                 + "?busy_timeout=5000&foreign_keys=true&journal_mode=WAL"

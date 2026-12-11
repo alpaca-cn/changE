@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>{@code @Transactional}：跑完回滚，不给共享库留行。tearDown 也不删——回滚就够了。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @Transactional
 class FoodSeedRunnerTest {
 

@@ -26,6 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>版本比较不在这里测 —— 那是纯计算，在 `version.ts` 的用例里（`isNewer`）。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @AutoConfigureMockMvc
 class UpdateControllerTest {
 

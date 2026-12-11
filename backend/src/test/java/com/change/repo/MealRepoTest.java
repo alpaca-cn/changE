@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * `eaten_at` **没有 CHECK**，写错只会**静默**留下一串数字。后者才是真正需要测试守的。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @Transactional
 class MealRepoTest {
 

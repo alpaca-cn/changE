@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>@Transactional：跑完回滚，不给共享库留行。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @Transactional
 class SessionExerciseRepoTest {
 

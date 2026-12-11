@@ -45,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 所以「共享」本身不违法 —— 但**没有写进清单的共享**会静默覆盖着色，必须报错。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 class MuscleRegionMappingTest {
 
     private static final Pattern ID_LITERAL = Pattern.compile("id:\\s*['\"]([a-z0-9-]+)['\"]");

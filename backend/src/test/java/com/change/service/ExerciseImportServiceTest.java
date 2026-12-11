@@ -16,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * 导入的执行与幂等。
  *
- * <p><b>为什么是 @SpringBootTest 且不 @Transactional</b>：要验证的是「一次导入真的落盘、
+ * <p><b>为什么是 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test") 且不 @Transactional</b>：要验证的是「一次导入真的落盘、
  * 再跑一次结果不变」——回滚的事务观察不到这件事。
  *
  * <p><b>为什么要手动清理（这是本类最容易出错的地方）。</b>导入会**提交** 876 行动作

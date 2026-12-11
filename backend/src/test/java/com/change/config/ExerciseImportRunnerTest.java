@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 断言 876（不是 1752）顺带钉住了这一点：启动导入是幂等的，不会随重启翻倍。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @TestPropertySource(properties = {
         "change.exercise.import-on-startup=true",
         "spring.datasource.url=jdbc:sqlite:${user.dir}/target/data/import-runner.db"

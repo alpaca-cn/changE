@@ -39,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 文件名与主库 {@code change.db} 不同，所以两个上下文互不干扰。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:sqlite:${user.dir}/target/data/changelog-undo-tx.db"
                 + "?busy_timeout=5000&foreign_keys=true&journal_mode=WAL"

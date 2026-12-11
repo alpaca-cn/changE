@@ -40,7 +40,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *       校验在 {@code com.change.MuscleRegionMappingTest}；这里只查字符串形状。</li>
  * </ul>
  *
- * <p>为什么要 @SpringBootTest：这些断言里有两类必须碰到真实的库与真实的 Spring
+ * <p>为什么要 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")：这些断言里有两类必须碰到真实的库与真实的 Spring
  * Data 派生查询（V7 是否被 Flyway 应用、{@code findByNameEn} 是否真能解析出
  * {@code name_en} 列）。代价是这个类的纯常量测试也会启动一次上下文；上下文在
  * 整个测试套件里是复用的，值得。

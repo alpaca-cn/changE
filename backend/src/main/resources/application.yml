@@ -1,4 +1,14 @@
 spring:
+  # 邮件。没配 host 时 SmtpMailer 退化成把验证码打到控制台，
+  # 这样本地开发不配邮箱也能跑通注册流程。
+  mail:
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
   application:
     name: change
   datasource:
@@ -37,8 +47,8 @@ spring:
     redis:
       # ⚠️ 这只是**示例值**（作者内网的一台虚拟机），不是本项目的一部分。
       # 想用自己的 Redis：改这里或设 change.redis.host。
-      host: ${change.redis.host:192.168.100.128}
-      port: ${change.redis.port:6379}
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6380}
       timeout: 500ms
       connect-timeout: 300ms
   main:
@@ -49,6 +59,16 @@ server:
   port: 0                           # 由系统分配；实际端口由 PortReporter 上报（后续任务）
 
 change:
+
+  # 认证（P1 新增）
+  auth:
+    # 本地开发用的占位密钥。**生产必须换成随机串**：
+    #   openssl rand -base64 48
+    # 短于 32 字节时 JwtService 启动就报错（弱密钥等于没有签名）。
+    jwt-secret: ${JWT_SECRET:change-local-dev-only-secret-do-not-use-in-prod-32b}
+    # 本地是 http，cookie 加 Secure 会被浏览器丢掉，表现为「登录成功但刷新不了」。
+    # 生产（HTTPS）设 true。
+    cookie-secure: ${COOKIE_SECURE:false}
   # APPDATA 存在且为空串时 ${APPDATA}/changE 会解析成 /changE，在 Windows 上等于「当前盘:\changE」，
   # 静默把库写进盘根不可接受，所以这里逐级兜底到 user.home
   data-dir: ${CHANGE_DATA_DIR:${APPDATA:${user.home}/AppData/Roaming}/changE}

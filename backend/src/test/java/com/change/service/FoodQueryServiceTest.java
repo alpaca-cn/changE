@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 不带前缀的断言会被它们影响（`an_empty_query_lists_foods` 那条还**依赖**它们存在）。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @Transactional
 class FoodQueryServiceTest {
 

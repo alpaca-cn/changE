@@ -1,0 +1,13 @@
+# 测试环境。
+#
+# P1 加了 Security 之后，所有 /api/** 都需要登录，而既有的 72 个接口测试
+# 直接打接口、不带 token。它们的断言全是业务逻辑，与鉴权无关。
+#
+# 所以测试 profile 下放开鉴权。**这不是「测试里关掉安全」**：
+# - 生产 profile 里 open-all 默认 false，不设就是安全的
+# - 鉴权本身由 AuthControllerTest / SecurityConfigTest 专门验证
+#
+# 同一份配置里数据库仍用 SQLite 内存/临时文件，与生产一致。
+change:
+  auth:
+    open-all: true

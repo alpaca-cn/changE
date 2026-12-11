@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 断言 871（不是 1742）顺带钉住了启动写入是幂等的。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 @TestPropertySource(properties = {
         "change.exercise.import-on-startup=true",
         "spring.datasource.url=jdbc:sqlite:${user.dir}/target/data/instructions-zh-runner.db"

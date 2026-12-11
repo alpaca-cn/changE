@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 为什么断言具体数值：这两个数字是「Redis 不可达时不要拖垮启动/请求」的唯一保证。
  */
 @SpringBootTest
+@org.springframework.test.context.ActiveProfiles("test")
 class RedisTimeoutConfigTest {
 
     @Autowired
