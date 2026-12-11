@@ -1,0 +1,149 @@
+# 本地开发用的容器栈。
+#
+# ## 为什么不复用 PaiSmart 那套
+#
+# WSL 里已经跑着一套（es / kafka / mysql / minio / redis），是 PaiSmart 的。
+# 开始时我打算直接复用，放弃了这个念头：
+#
+# - **MySQL 密码不知道**（是 PaiSmart 的 root 密码），去猜或去改别人的 compose 都脏
+# - **Kafka topics 会撞**：PaiSmart 已有 `file-processing`、`vectorization`，
+#   两个消费者组读同一个 topic 会互相抢消息，表现为「文件永远处理中」
+# - **删库/重置时会误伤**：开发期一定会反复 `down -v`，不能连累另一个项目
+#
+# 所以另起一套，端口全部偏移，两套可以同时跑。
+#
+# ## 端口对照（左侧是本栈，右侧是 PaiSmart 那套）
+#
+#   MySQL   3308  ← 3307
+#   Redis   6380  ← 6379
+#   ES      9201  ← 9200
+#   Kafka   9094  ← 9092
+#   MinIO   9100/9101 ← 19000/19001
+#
+# 用法：
+#   docker compose -f docker-compose.dev.yml up -d
+#   docker compose -f docker-compose.dev.yml logs -f es
+#   docker compose -f docker-compose.dev.yml down          # 保留数据
+#   docker compose -f docker-compose.dev.yml down -v       # 连数据一起删
+
+name: change-dev
+
+services:
+  mysql:
+    image: mysql:8
+    container_name: change-dev-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: devroot
+      MYSQL_DATABASE: change
+      MYSQL_USER: change
+      MYSQL_PASSWORD: change
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --innodb-buffer-pool-size=128M
+    ports:
+      # 3308：本机 3307 被 PaiSmart 占了
+      - "3308:3306"
+    volumes:
+      - dev-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-pdevroot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+
+  redis:
+    image: redis:7-alpine
+    container_name: change-dev-redis
+    command: redis-server --maxmemory 128mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6380:6379"
+    volumes:
+      - dev-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 192m
+
+  elasticsearch:
+    # 7.x 的 ik 插件与 8.x 不通用，所以用和 PaiSmart 相同的 8.10.4
+    image: elasticsearch:8.10.4
+    container_name: change-dev-es
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+      - bootstrap.memory_lock=false
+    ports:
+      - "9201:9200"
+    volumes:
+      - dev-es:/usr/share/elasticsearch/data
+      # IK 中文分词插件**必须**装：不装的话 BM25 那一路对中文完全无效，
+      # RRF 退化成纯向量检索。
+      #
+      # 这份是从 PaiSmart 的 es 容器里 `docker cp` 出来的副本（8.10.4，与镜像同版本）。
+      # 用副本而不是共享那个卷：两个 ES 读同一份插件目录，升级时会互相踩。
+      #
+      # 路径是 WSL 内的绝对路径。要挪位置的话改这里。
+      - /home/alpaca/change-dev/es-plugins:/usr/share/elasticsearch/plugins:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    mem_limit: 1200m
+
+  kafka:
+    image: bitnamilegacy/kafka:latest
+    container_name: change-dev-kafka
+    environment:
+      KAFKA_CFG_NODE_ID: 1
+      KAFKA_CFG_PROCESS_ROLES: controller,broker
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CFG_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_CFG_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: "true"
+      ALLOW_PLAINTEXT_LISTENER: "yes"
+    ports:
+      # 9094：本机 9092/9093 被 PaiSmart 占了
+      - "9094:9092"
+    volumes:
+      - dev-kafka:/bitnami/kafka
+    mem_limit: 512m
+    # 用 bitnamilegacy 而不是 bitnami：后者的 tag 已经拉到本地的是这个仓库名
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: change-dev-minio
+    # 以 root 跑：镜像默认 uid 1000，而 Docker 卷属主是 root，
+    # WSL 的 overlayfs 上 chown 不落到卷上 → 写 .minio.sys 时报 file access denied。
+    # 本地开发不担心权限收紧，这样最省事。（生产用 root 也一样，对象存储只在容器网络内）
+    user: root
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: changeadmin
+      MINIO_ROOT_PASSWORD: changeadmin123
+    ports:
+      - "9100:9000"
+      - "9101:9001"
+    volumes:
+      - dev-minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 256m
+
+volumes:
+  dev-mysql:
+  dev-redis:
+  dev-es:
+  dev-kafka:
+  dev-minio:
