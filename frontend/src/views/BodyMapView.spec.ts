@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { installFetchMock } from './../api/__testing__/fetch-mock'
 import { flushPromises, mount } from '@vue/test-utils'
 import BodyMapView from './BodyMapView.vue'
 import BodyMap from '../components/BodyMap.vue'
@@ -9,17 +10,19 @@ import viewSource from './BodyMapView.vue?raw'
 
 // 前端不发 HTTP：`/api/exercises` 走 invoke → api_request。人体图数据这一层
 // 另外整块 mock 掉 `../api/body-map`，这样能直接断言**调用参数**（本计划 A 的硬要求）。
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
 vi.mock('../api/body-map', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/body-map')>()
   return { ...actual, bodyMapVolume: vi.fn() }
 })
 
-import { invoke } from '@tauri-apps/api/core'
 import { bodyMapVolume, type BodyMapVolume } from '../api/body-map'
 
-const invokeMock = vi.mocked(invoke)
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
+
+
+
 const bodyMapVolumeMock = vi.mocked(bodyMapVolume)
 
 /**
@@ -65,6 +68,7 @@ async function mountView() {
 }
 
 beforeEach(() => {
+  invokeMock.reset()
   invokeMock.mockReset()
   invokeMock.mockImplementation(async (_cmd: unknown, args: unknown) => {
     const req = args as unknown as Req

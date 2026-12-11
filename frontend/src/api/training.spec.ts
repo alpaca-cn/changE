@@ -1,13 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import {describe, it, expect, beforeEach} from 'vitest'
+import { installFetchMock } from './__testing__/fetch-mock'
 
 // 前端**不发 HTTP**：所有后端访问都经外壳的 `api_request` 命令。所以这里 mock 的
 // 是 `invoke`，不是 `fetch`（与 `backend.spec.ts` / `BackendStatusBar.spec.ts` 同一套）。
 //
 // 这一点很关键：真机上跨源被拦掉（CORS）时，**这个文件会全绿**——因为网络根本不在
 // 它的观察范围内。跨源只有在计划 4 Task 6 的真机验收里才能被证明。
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
-import { invoke } from '@tauri-apps/api/core'
 import {
   ApiError,
   ApiTransportError,
@@ -20,7 +19,11 @@ import {
 } from './training'
 import { WEEKLY_17 } from './__fixtures__/training-responses'
 
-const invokeMock = vi.mocked(invoke)
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
+
+
+
 
 /** 外壳的成功返回：`{status, body}`，`body` 是**原始文本**（与 Rust `ApiResponse` 一致）。 */
 function reply(status: number, body: unknown) {
@@ -46,6 +49,7 @@ function lastCall() {
 const REAL_WEEKLY = WEEKLY_17
 
 beforeEach(() => {
+  invokeMock.reset()
   invokeMock.mockReset()
 })
 

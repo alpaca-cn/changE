@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import {describe, expect, it} from 'vitest'
 import { mount } from '@vue/test-utils'
 import BodyMapSidePanel from './BodyMapSidePanel.vue'
 // 用 `?raw` 读源码而不是 node:fs（jsdom 下 node:fs 是空壳；见 styles/theme.spec.ts）。

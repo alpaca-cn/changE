@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { installFetchMock } from './../api/__testing__/fetch-mock'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { DOMWrapper } from '@vue/test-utils'
 import DietView from './DietView.vue'
@@ -10,15 +11,16 @@ import {
   MEAL_DETAIL,
 } from '../api/__fixtures__/nutrition-responses'
 
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
+
+
 // jsdom 没有 canvas；这个桩让「选图」这一步在测试里可走通。
 vi.mock('../lib/image', () => ({
   toImageDataUrl: vi.fn(async () => 'data:image/png;base64,AAAA'),
 }))
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
-import { invoke } from '@tauri-apps/api/core'
-const invokeMock = vi.mocked(invoke)
 
 interface Req {
   method: string
@@ -88,6 +90,7 @@ async function pickRice(wrapper: Awaited<ReturnType<typeof mountDiet>>) {
 }
 
 beforeEach(() => {
+  invokeMock.reset()
   invokeMock.mockReset()
 })
 

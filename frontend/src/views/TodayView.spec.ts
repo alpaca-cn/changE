@@ -1,17 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {beforeEach, describe, expect, it} from 'vitest'
+import { installFetchMock } from './../api/__testing__/fetch-mock'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import TodayView from './TodayView.vue'
 import { RECENT, WEEKLY_17 } from '../api/__fixtures__/training-responses'
 import { DAILY, EMPTY_DAY } from '../api/__fixtures__/nutrition-responses'
 
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
+
+
+
 // 今日页不直接发请求：它调 `api/training.ts`，那边才 `invoke('api_request')`。
 // 所以这里 mock 的仍是 `invoke`，按 **path** 分派——笼统的 mockResolvedValue 会让
 // 两个请求拿到同一份响应，测试就分不清是哪个端点坏了。
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
-import { invoke } from '@tauri-apps/api/core'
-const invokeMock = vi.mocked(invoke)
 
 type Reply = { status: number; body: unknown } | 'reject'
 
@@ -55,6 +58,7 @@ async function mountToday(map: Record<string, Reply>) {
 }
 
 beforeEach(() => {
+  invokeMock.reset()
   invokeMock.mockReset()
 })
 

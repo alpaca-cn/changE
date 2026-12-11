@@ -1,17 +1,18 @@
-import { invoke } from '@tauri-apps/api/core'
-
 /**
- * 训练域的 API 客户端。
+ * 训练域的 API 客户端，也是**全部后端调用的唯一出口**。
  *
- * **这是前端唯一发后端请求的地方，而且它不发 HTTP。**
+ * ## 2026-12-11：从「外壳代发」改成「浏览器直接发」
  *
- * 页面源（dev 的 `http://127.0.0.1:1420`、打包后的 `tauri://localhost`）与后端的
- * **随机端口**不同源，响应里没有 `Access-Control-Allow-Origin`，浏览器会把响应拦掉
- * （CSP 与 CORS 是两道独立且都要过的门；计划 1 只放行了 CSP，真机上仍失败）。
- * 所以请求由外壳（Rust 的 `api_request` 命令）代发——它不经浏览器，
- * 天生不在同源策略的管辖范围内。详见 `src-tauri/src/http.rs` 的模块注释。
+ * 桌面版时期，前端不发 HTTP：页面源（`tauri://localhost`）与后端的随机端口不同源，
+ * 响应里没有 `Access-Control-Allow-Origin` 会被浏览器拦掉，所以请求交给 Rust 外壳的
+ * `api_request` 命令代发，绕开同源策略。
  *
- * 这一层的职责就是把「外壳返回的 `{status, body}`」翻译成「给业务用的对象或异常」。
+ * Web 版没有外壳了，后端与前端由 Nginx 反代到**同一个源**（`https://域名/api/*`），
+ * 同源问题自然消失，直接 `fetch` 即可。这也意味着：
+ *
+ * - 不再需要 CORS 配置（同源）
+ * - 认证靠 `Authorization: Bearer <accessToken>`（见 `token.ts`）
+ * - 请求超时用 `AbortController`，语义与原来一致
  */
 
 /** 后端自报的容量状态，与 `com.change.calc.VolumeCalculator.Status` 一一对应。 */
@@ -178,11 +179,6 @@ export class ApiTransportError extends Error {
 }
 
 // `invoke` 的返回值形状，与 Rust `http::ApiResponse` 对应。
-interface RawResponse {
-  status: number
-  body: string
-}
-
 /**
  * 把参数拼成查询串。`undefined` / `null` / 空串一律**不出现**在 URL 里——
  * 后端对「省略」和「空串」的解释可能不同（比如 `date` 省略是「今天」），
@@ -205,46 +201,91 @@ function query(params: Record<string, string | number | undefined | null>): stri
  * - `204` → `null`（「这个动作没做过」不是一个错误）；
  * - 2xx → 解析后的对象；**其它** → `ApiError`，`message` 取后端 `{error}`。
  */
+/**
+ * 读当前 accessToken 的函数，由 `token.ts` 在启动时注入。
+ *
+ * **为什么不直接 import token 模块**：`token.ts` 要用 `callApi` 去调刷新接口，
+ * 而这里要用 token —— 直接互相 import 会成环。注入一个读取器打断这个环，
+ * 也让测试可以塞一个假的。
+ */
+let tokenReader: () => string | null = () => null
+
+export function setTokenReader(reader: () => string | null) {
+  tokenReader = reader
+}
+
+function accessToken(): string | null {
+  return tokenReader()
+}
+
+/** 默认超时。普通请求都是服务端毫秒级，10 秒足够低调地失败。 */
+const DEFAULT_TIMEOUT_MS = 10_000
+
+/**
+ * 发一次请求。**前端所有后端调用的唯一出口。**
+ *
+ * @param timeoutMs 可选超时。**只有「要等外部模型」的请求才该传它**——
+ *   模型十几到几十秒，用默认 10 秒会在拿到答案前把自己掐断
+ *   （2026-10-25 的「识别不了图片」就是这么来的）。
+ */
 export async function callApi(
   method: 'GET' | 'POST',
   path: string,
   body?: unknown,
-  /**
-   * 可选超时（毫秒）。省略 = 外壳的默认 10 秒。
-   *
-   * **只有「要等外部模型」的请求才该传它。** 普通请求 10 秒足够，
-   * 而模型调用十几到几十秒——用默认值去等，只会在拿到结果前把自己掐断
-   * （2026-10-25 的「识别不了图片」就是这么来的）。外壳会把它夹在 100ms-180s。
-   */
   timeoutMs?: number,
 ): Promise<unknown> {
-  let res: RawResponse
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs ?? DEFAULT_TIMEOUT_MS)
+
+  let res: Response
   try {
-    res = await invoke<RawResponse>('api_request', {
+    res = await fetch(path, {
       method,
-      path,
+      headers: {
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        // token 由 initAuth 注入的读取器提供；未登录时为空，后端回 401
+        ...(accessToken() === null ? {} : { Authorization: `Bearer ${accessToken()}` }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
-      timeoutMs,
+      signal: controller.signal,
+      // refreshToken 走 httpOnly cookie，必须带上
+      credentials: 'same-origin',
     })
   } catch (e) {
-    throw new ApiTransportError(String(e))
+    // AbortError 要翻译成「超时」，否则用户看到的是一句 `The operation was aborted`
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      const secs = Math.round((timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000)
+      throw new ApiTransportError(`请求超过 ${secs} 秒没有响应`)
+    }
+    // fetch 只在**网络层**失败时抛（DNS、连接被拒、CORS）。HTTP 4xx/5xx 不抛。
+    throw new ApiTransportError(`连不上服务器：${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    clearTimeout(timer)
   }
 
   if (res.status === 204) return null
 
-  let parsed: unknown
-  try {
-    parsed = res.body ? JSON.parse(res.body) : null
-  } catch {
-    // **绝不能**把读不懂的正文当成 undefined 放过去：界面会静默渲染成空白，
-    // 而调用方以为拿到了数据（`as T` 是个不做校验的类型断言）。
-    throw new ApiError(res.status, `后端返回了读不懂的正文（HTTP ${res.status}）`)
+  // 401 统一交给 token 层处理（刷新或跳登录），业务代码不用各自判断
+  if (res.status === 401) {
+    throw new ApiError(401, '登录已过期')
   }
 
-  if (res.status >= 200 && res.status < 300) return parsed
+  const text = await res.text()
+
+  let parsed: unknown
+  try {
+    parsed = text ? JSON.parse(text) : null
+  } catch {
+    // **绝不能**把读不懂的正文当成 undefined 放过去：界面会静默渲染成空白，
+    // 而调用方以为拿到了数据（`as T` 是不做校验的类型断言）。
+    // 2026-10-25 就是因为这个，模型列表拉回来时界面一片空白。
+    throw new ApiError(res.status, `服务器返回了读不懂的正文（HTTP ${res.status}）`)
+  }
+
+  if (res.ok) return parsed
 
   const message = (parsed as { error?: string } | null)?.error
-  throw new ApiError(res.status, message ?? `后端返回 HTTP ${res.status}`)
+  throw new ApiError(res.status, message ?? `服务器返回 HTTP ${res.status}`)
 }
 
 /** 本周容量（`date` 省略 = 今天，由后端决定，前端不自己算日期）。 */

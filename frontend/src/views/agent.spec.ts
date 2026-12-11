@@ -1,15 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {beforeEach, describe, expect, it} from 'vitest'
+import { installFetchMock } from './../api/__testing__/fetch-mock'
 import { resetChatState } from './agent-chat-store'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
-import { invoke } from '@tauri-apps/api/core'
-const invokeMock = vi.mocked(invoke)
 
 import AgentView from './AgentView.vue'
 import SettingsView from './SettingsView.vue'
+
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
+
+
 
 type Reply = { status: number; body: unknown } | 'reject'
 
@@ -60,6 +63,7 @@ async function mountAt(component: unknown) {
 }
 
 beforeEach(() => {
+  invokeMock.reset()
   // 对话状态住在模块作用域，不清会从上一个用例漏过来
   resetChatState()
   invokeMock.mockReset()

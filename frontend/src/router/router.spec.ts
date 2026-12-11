@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import {describe, it, expect} from 'vitest'
 import type { RouteLocationRaw } from 'vue-router'
 import { router } from './index'
 import { allRoutes } from '../nav'

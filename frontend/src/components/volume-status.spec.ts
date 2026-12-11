@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import {describe, it, expect} from 'vitest'
 import type { VolumeStatus } from '../api/training'
 import { setsText, statusClass, statusLabel, targetText } from './volume-status'
 

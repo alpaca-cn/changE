@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
-import { describe, it, expect } from 'vitest'
+import {describe, it, expect} from 'vitest'
 
 // 这条测试的意义：视觉方向是一份冻结的决定，而 CSS 是最容易悄悄漂移的地方
 // （改一个色值不会有任何东西报警）。这里把「决定里写的那几个值」变成断言，

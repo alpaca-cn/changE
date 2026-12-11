@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import {describe, it, expect} from 'vitest'
 import { mount } from '@vue/test-utils'
 import BodyMap from './BodyMap.vue'
 // 类型只有一份定义，在 `../api/body-map`（BodyMap.vue 不再自己声明 MuscleVolume 的副本）。

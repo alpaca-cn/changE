@@ -1,11 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
+import {describe, expect, it} from 'vitest'
+import { installFetchMock } from './__testing__/fetch-mock'
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
-import { invoke } from '@tauri-apps/api/core'
-const invokeMock = vi.mocked(invoke)
 
 import { buildTimeText, checkForUpdate, isNewer } from './version'
+
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
+
+
 
 describe('版本比较', () => {
   it('按数字段比，而不是字符串比', () => {

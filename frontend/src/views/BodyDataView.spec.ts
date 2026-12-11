@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {beforeEach, describe, expect, it} from 'vitest'
+import { installFetchMock } from './../api/__testing__/fetch-mock'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { DOMWrapper } from '@vue/test-utils'
 import BodyDataView from './BodyDataView.vue'
@@ -7,10 +8,12 @@ import BodyDataView from './BodyDataView.vue'
 import bodyDataViewSource from './BodyDataView.vue?raw'
 import { METRIC_TYPES } from '../api/body'
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
 
-import { invoke } from '@tauri-apps/api/core'
-const invokeMock = vi.mocked(invoke)
+
+
+
 
 interface Req {
   method: string
@@ -78,6 +81,7 @@ function value(el: DOMWrapper<Element>): string {
 }
 
 beforeEach(() => {
+  invokeMock.reset()
   invokeMock.mockReset()
 })
 

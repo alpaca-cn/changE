@@ -1,13 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {beforeEach, describe, expect, it} from 'vitest'
+import { installFetchMock } from './__testing__/fetch-mock'
 
 // 与其它前端 spec 同一套：前端不发 HTTP，mock `invoke`（走外壳的 api_request 命令）。
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
-import { invoke } from '@tauri-apps/api/core'
 import { ApiError } from './training'
 import { exerciseDetail, type ExerciseDetail } from './exercise-detail'
 
-const invokeMock = vi.mocked(invoke)
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
+
+
+
 
 function reply(status: number, body: unknown) {
   invokeMock.mockResolvedValue({
@@ -39,6 +42,7 @@ function lastCall() {
 const REAL_DETAIL = String.raw`{"id":44,"nameEn":"Barbell Bench Press - Medium Grip","nameZh":"中握距杠铃卧推","equipment":"barbell","isCompound":true,"category":"strength","instructions":"Lie back on a flat bench. Using a medium width grip (a grip that creates a 90-degree angle in the middle of the movement between the forearms and the upper arms), lift the bar from the rack and hold it straight over you with your arms locked. This will be your starting position.\nFrom the starting position, breathe in and begin coming down slowly until the bar touches your middle chest.\nAfter a brief pause, push the bar back to the starting position as you breathe out. Focus on pushing the bar using your chest muscles. Lock your arms and squeeze your chest in the contracted position at the top of the motion, hold for a second and then start coming down slowly again. Tip: Ideally, lowering the weight should take about twice as long as raising it.\nRepeat the movement for the prescribed amount of repetitions.\nWhen you are done, place the bar back in the rack.","instructionsZh":"仰卧在平凳上。采用中等宽度的握距（即动作中段前臂与上臂之间形成 90 度角的握距），把横杠从架上取下，双臂锁定，将横杠笔直举在身体上方。这将是你的起始姿势。\n从起始姿势开始，吸气并缓慢下放，直到横杠触到胸部中间。\n稍作停顿后，呼气的同时把横杠推回起始姿势。注意用胸部肌肉发力推横杠。在动作顶端的收缩位置锁定手臂并挤压胸部，保持 1 秒，然后再开始缓慢下放。提示：理想情况下，下放重量所用的时间应约为上推的 2 倍。\n按规定的次数重复该动作。\n完成后，把横杠放回架上。","muscles":[{"muscleGroupId":1,"nameZh":"胸部","nameEn":"chest","role":"primary"},{"muscleGroupId":7,"nameZh":"肩部","nameEn":"shoulders","role":"secondary"},{"muscleGroupId":9,"nameZh":"肱三头肌","nameEn":"triceps","role":"secondary"}]}`
 
 beforeEach(() => {
+  invokeMock.reset()
   invokeMock.mockReset()
 })
 

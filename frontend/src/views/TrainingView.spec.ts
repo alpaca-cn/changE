@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { installFetchMock } from './../api/__testing__/fetch-mock'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { DOMWrapper } from '@vue/test-utils'
 import TrainingView from './TrainingView.vue'
@@ -10,11 +11,12 @@ import {
   WEEKLY_17,
 } from '../api/__fixtures__/training-responses'
 
-// 与其它前端 spec 同一套：mock `invoke`（前端不发 HTTP），按 **path** 分派。
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
 
-import { invoke } from '@tauri-apps/api/core'
-const invokeMock = vi.mocked(invoke)
+
+// 与其它前端 spec 同一套：mock `invoke`（前端不发 HTTP），按 **path** 分派。
+
 
 type Reply = { status: number; body: unknown } | 'reject'
 type Matcher = string | ((p: string) => boolean)
@@ -125,6 +127,7 @@ async function pickFirstExercise(wrapper: Awaited<ReturnType<typeof mountTrainin
 }
 
 beforeEach(() => {
+  invokeMock.reset()
   invokeMock.mockReset()
 })
 

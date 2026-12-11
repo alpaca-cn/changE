@@ -1,13 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {beforeEach, describe, expect, it} from 'vitest'
+import { installFetchMock } from './__testing__/fetch-mock'
 
 // 与其它前端 spec 同一套：前端不发 HTTP，mock `invoke`（走 api_request 命令）。
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
-import { invoke } from '@tauri-apps/api/core'
 import { ApiError } from './training'
 import { bodyMapVolume } from './body-map'
 
-const invokeMock = vi.mocked(invoke)
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
+
+
+
 
 function reply(status: number, body: unknown) {
   invokeMock.mockResolvedValue({
@@ -51,6 +54,7 @@ const VOLUME_JSON =
   ']}'
 
 beforeEach(() => {
+  invokeMock.reset()
   invokeMock.mockReset()
 })
 

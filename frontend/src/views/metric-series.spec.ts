@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import {describe, expect, it} from 'vitest'
 import { deltaText, groupByType, polyline } from './metric-series'
 import type { Metric } from '../api/body'
 

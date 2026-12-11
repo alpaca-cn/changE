@@ -1,12 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import {describe, expect, it} from 'vitest'
+import { installFetchMock } from './../api/__testing__/fetch-mock'
 import { flushPromises, mount } from '@vue/test-utils'
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
-import { invoke } from '@tauri-apps/api/core'
-const invokeMock = vi.mocked(invoke)
 
 import CustomFoodForm from './CustomFoodForm.vue'
+
+/** 底层是 fetch，形状与旧的 invoke 替身兼容，断言不用改。 */
+const invokeMock = installFetchMock()
+
+
 
 async function mountForm() {
   const w = mount(CustomFoodForm)

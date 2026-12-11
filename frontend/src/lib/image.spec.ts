@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import {describe, expect, it} from 'vitest'
 import { MAX_EDGE, fitWithin } from './image'
 
 describe('图片缩放的目标尺寸', () => {
