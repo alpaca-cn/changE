@@ -97,3 +97,7 @@ artifacts/
 # 公钥（.pub）要提交：它只是用来验签的，写进了 tauri.conf.json。
 keys/*.key
 !keys/*.key.pub
+
+# 部署：密钥与证书不入库
+deploy/certs/
+deploy/backup/*.sql.gz
