@@ -121,8 +121,10 @@ public class FoodQueryService {
      */
     public List<FoodSummary> search(String query, Integer limit) {
         List<Food> candidates = (query == null || query.isBlank())
-                ? foods.findAll()
-                : foods.findByNameZhContainingOrNameEnContainingIgnoreCase(query, query);
+                // **公共食物 + 自己建的**：公共库 user_id 为 NULL（种子数据、常见外食）。
+                // 只查自己的会搜不到白米饭；只查全部会看到别人建的食物（而且重名）。
+                ? foods.findVisibleTo(com.change.security.CurrentUser.requireId())
+                : foods.searchVisibleTo(com.change.security.CurrentUser.requireId(), query);
 
         int cap = limit == null ? DEFAULT_LIMIT : Math.max(1, Math.min(limit, MAX_LIMIT));
 
@@ -214,7 +216,7 @@ public class FoodQueryService {
                     "换算成每 100 克后，蛋白/脂肪/碳水有一项超过 100 克。是不是份量填小了？");
         }
 
-        boolean exists = foods.findAll().stream()
+        boolean exists = foods.findVisibleTo(com.change.security.CurrentUser.requireId()).stream()
                 .anyMatch(f -> f.nameZh != null && f.nameZh.trim().equals(nameZh));
         if (exists) {
             throw new IllegalArgumentException(

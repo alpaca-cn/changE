@@ -53,7 +53,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "spring.datasource.url=jdbc:sqlite:${user.dir}/target/data/body-map-service.db"
                 + "?busy_timeout=5000&foreign_keys=true&journal_mode=WAL"
 })
-class BodyMapServiceTest {
+class BodyMapServiceTest extends com.change.security.LoggedInTestBase {
 
     /** 参照日：2026-10-20 是周二，它所在的自然周是 10-19（周一）..10-25（周日）。 */
     private static final LocalDate TUESDAY = LocalDate.of(2026, 10, 20);

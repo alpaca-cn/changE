@@ -34,6 +34,19 @@ public class Food {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     public Long id;
 
+
+    /**
+     * 这条数据属于谁。一个自建食物
+     *
+     * <p><b>NULL 的含义是「公共数据」</b>：动作库、肌肉群这类全局共享的东西没有归属。
+     * 而训练、饮食、身体数据**必须**有归属 —— 查不到 userId 时服务层直接抛异常，
+     * 绝不退化成「不带条件查全部」。
+     *
+     * <p>不写 `@Column(name=...)`：Hibernate 的默认命名策略会把 `userId` 映射成
+     * `user_id`，与 V14 迁移里的列名一致。
+     */
+    @Column(name = "user_id")
+    public Long userId;
     /**
      * 中文名。库里**刻意没有唯一约束**：中式食物里「同名不同做法」真实存在
      * （同一个菜名对应完全不同的配料与热量），在数据库层唯一化会逼导入器丢掉真实条目。

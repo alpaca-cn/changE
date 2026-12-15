@@ -208,6 +208,21 @@ function query(params: Record<string, string | number | undefined | null>): stri
  * 而这里要用 token —— 直接互相 import 会成环。注入一个读取器打断这个环，
  * 也让测试可以塞一个假的。
  */
+/**
+ * 拿 refresh 换新 access 的函数，由 `token.ts` 注入。
+ *
+ * 与 `tokenReader` 同样的理由：直接 import 会成环。
+ */
+let refresher: () => Promise<string | null> = async () => null
+
+export function setTokenRefresher(fn: () => Promise<string | null>) {
+  refresher = fn
+}
+
+function refreshAccess(): Promise<string | null> {
+  return refresher()
+}
+
 let tokenReader: () => string | null = () => null
 
 export function setTokenReader(reader: () => string | null) {
@@ -233,6 +248,7 @@ export async function callApi(
   path: string,
   body?: unknown,
   timeoutMs?: number,
+  opts: { isRetry?: boolean } = {},
 ): Promise<unknown> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs ?? DEFAULT_TIMEOUT_MS)
@@ -265,9 +281,24 @@ export async function callApi(
 
   if (res.status === 204) return null
 
-  // 401 统一交给 token 层处理（刷新或跳登录），业务代码不用各自判断
+  // 401：access 过期了，试着用 refresh 换一个新的再来一次。
+  //
+  // **只重试一次**：如果换了新 token 还是 401，说明问题不在 token（账号被禁用、
+  // 或者 refresh 也失效了），再重试就是死循环。
+  //
+  // 这段逻辑放在这里而不是 axios 拦截器里，是因为前端本来就没有 axios ——
+  // 桌面版用的是 Tauri 的 invoke，改成 fetch 后所有请求都经过这个函数，
+  // 在这里做一次就等于给全部接口加了自动刷新。
+  if (res.status === 401 && !opts.isRetry) {
+    const fresh = await refreshAccess()
+    if (fresh !== null) {
+      return callApi(method, path, body, timeoutMs, { isRetry: true })
+    }
+    throw new ApiError(401, '登录已过期，请重新登录')
+  }
+
   if (res.status === 401) {
-    throw new ApiError(401, '登录已过期')
+    throw new ApiError(401, '登录已过期，请重新登录')
   }
 
   const text = await res.text()

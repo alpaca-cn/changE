@@ -142,6 +142,9 @@ public class BodyMetricService {
         metric.value = value;
         metric.unit = unit;
         metric.note = input.note();
+        // 归属：必须有，否则这条测量谁都查不到（也谁都可能查到），
+        // 而写入本身会成功，用户只会在刷新后看到空列表。
+        metric.userId = com.change.security.CurrentUser.requireId();
         metrics.save(metric);
 
         changeLog.recordInsert("body_metric", metric.id, snapshot(metric), origin, null);
@@ -189,6 +192,7 @@ public class BodyMetricService {
                            ROW_NUMBER() OVER (PARTITION BY metric_type
                                               ORDER BY measured_on DESC, id DESC) AS rn
                     FROM body_metric
+                    WHERE user_id = ?
                 )
                 WHERE rn = 1
                 """,
@@ -197,7 +201,8 @@ public class BodyMetricService {
                         rs.getString("unit"),
                         rs.getDouble("value"),
                         LocalDate.parse(rs.getString("measured_on")),
-                        rs.getLong("n")));
+                        rs.getLong("n")),
+                com.change.security.CurrentUser.requireId());
 
         return rows.stream()
                 .sorted(Comparator

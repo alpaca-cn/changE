@@ -46,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:sqlite:${user.dir}/target/data/body-map-web.db"
                 + "?busy_timeout=5000&foreign_keys=true&journal_mode=WAL"
 })
-class BodyMapControllerTest {
+class BodyMapControllerTest extends com.change.security.LoggedInTestBase {
 
     /** 2026-10-20 是周二，它所在的自然周是 10-19（周一）..10-25（周日）。 */
     private static final LocalDate TUESDAY = LocalDate.of(2026, 10, 20);

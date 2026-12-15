@@ -133,7 +133,7 @@ public class ProgressService {
             FROM workout_set s
             JOIN session_exercise se ON se.id = s.session_exercise_id
             JOIN workout_session ws ON ws.id = se.session_id
-            WHERE se.exercise_id = ?
+            WHERE se.exercise_id = ? AND ws.user_id = ?
               AND s.completed = 1
               AND s.weight IS NOT NULL
               AND s.repetitions IS NOT NULL
@@ -226,6 +226,10 @@ public class ProgressService {
         String toParam = toDate == null ? null : toDate.toString();
 
         Map<LocalDate, DayAccumulator> byDay = new LinkedHashMap<>();
+        // 进度曲线只看自己的。SQL 里已经加了 ws.user_id = ?，
+        // 参数顺序要与之对应：exercise_id, user_id, from×2, to×2
+        long userId = com.change.security.CurrentUser.requireId();
+
         jdbc.query(PROGRESS_SQL, rs -> {
             LocalDate date = LocalDate.parse(rs.getString("session_date"));
             double weight = rs.getDouble("weight");
@@ -236,7 +240,7 @@ public class ProgressService {
             day.sets.add(new OneRepMax.Set(weight, repetitions));
             day.maxWeight = Math.max(day.maxWeight, weight);
             day.totalVolume += weight * repetitions;
-        }, exercise.id, fromParam, fromParam, toParam, toParam);
+        }, exercise.id, userId, fromParam, fromParam, toParam, toParam);
 
         List<Point> points = new ArrayList<>(byDay.size());
         for (Map.Entry<LocalDate, DayAccumulator> entry : byDay.entrySet()) {

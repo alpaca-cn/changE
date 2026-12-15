@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional
-class LastPerformanceServiceTest {
+class LastPerformanceServiceTest extends com.change.security.LoggedInTestBase {
 
     @Autowired LastPerformanceService lastPerformance;
     @Autowired WorkoutService workouts;

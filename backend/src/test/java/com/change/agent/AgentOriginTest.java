@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional   // 跑完回滚，不给共享库留行（与 WorkoutServiceTest 一致）
-class AgentOriginTest {
+class AgentOriginTest extends com.change.security.LoggedInTestBase {
 
     @Autowired
     BodyMetricService metrics;

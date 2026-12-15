@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional
-class ProgressServiceTest {
+class ProgressServiceTest extends com.change.security.LoggedInTestBase {
 
     @Autowired ProgressService progress;
     @Autowired WorkoutService workouts;

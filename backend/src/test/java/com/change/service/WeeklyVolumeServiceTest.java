@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional
-class WeeklyVolumeServiceTest {
+class WeeklyVolumeServiceTest extends com.change.security.LoggedInTestBase {
 
     @Autowired WeeklyVolumeService weeklyVolume;
     @Autowired WorkoutService workouts;

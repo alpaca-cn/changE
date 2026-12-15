@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional
-class NutritionServiceTest {
+class NutritionServiceTest extends com.change.security.LoggedInTestBase {
 
     @Autowired NutritionService nutrition;
     @Autowired JdbcTemplate jdbc;

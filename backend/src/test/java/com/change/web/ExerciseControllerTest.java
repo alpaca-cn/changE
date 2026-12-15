@@ -41,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:sqlite:${user.dir}/target/data/exercise-controller.db"
                 + "?busy_timeout=5000&foreign_keys=true&journal_mode=WAL"
 })
-class ExerciseControllerTest {
+class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
 
     @Autowired
     MockMvc mvc;

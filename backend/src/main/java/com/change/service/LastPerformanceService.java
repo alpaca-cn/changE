@@ -32,7 +32,9 @@ public class LastPerformanceService {
             "SELECT se.id AS se_id, s.session_date AS session_date "
                     + "FROM session_exercise se "
                     + "JOIN workout_session s ON s.id = se.session_id "
-                    + "WHERE se.exercise_id = ? "
+                    // 只看自己的训练：否则会拿别人的重量当「上次表现」，
+                    // 界面上的预填值就是错的，而且用户完全看不出来
+                    + "WHERE se.exercise_id = ? AND s.user_id = ? "
                     + "ORDER BY s.session_date DESC, s.id DESC, se.order_index ASC "
                     + "LIMIT 1";
 
@@ -46,7 +48,11 @@ public class LastPerformanceService {
 
     /** 从没做过这个动作时返回 {@link Optional#empty()}（调用方翻译成 204）。 */
     public Optional<LastPerformance> lastPerformance(long exerciseId) {
-        List<Map<String, Object>> rows = jdbc.queryForList(LATEST_SESSION_EXERCISE_SQL, exerciseId);
+        // 只看自己的训练。拿不到用户就抛，不退化成「查全部」——
+        // 否则预填的「上次表现」会是别人的重量，而界面看起来完全正常。
+        long userId = com.change.security.CurrentUser.requireId();
+        List<Map<String, Object>> rows =
+                jdbc.queryForList(LATEST_SESSION_EXERCISE_SQL, exerciseId, userId);
         if (rows.isEmpty()) {
             return Optional.empty();
         }

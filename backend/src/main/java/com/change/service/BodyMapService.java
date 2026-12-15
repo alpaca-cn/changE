@@ -117,7 +117,7 @@ public class BodyMapService {
                     + "JOIN session_exercise se ON se.id = ws.session_exercise_id "
                     + "JOIN workout_session s ON s.id = se.session_id "
                     + "JOIN exercise_muscle em ON em.exercise_id = se.exercise_id "
-                    + "WHERE ws.completed = 1 "
+                    + "WHERE ws.completed = 1 AND s.user_id = ? "
                     + "GROUP BY em.muscle_group_id";
 
     private final WeeklyVolumeService weeklyVolume;
@@ -188,13 +188,16 @@ public class BodyMapService {
     /** 肌群 id → 最后一次训练日。缺键 = 从没练过（不是「很久以前」）。 */
     private Map<Long, LocalDate> lastTrainedOnByMuscle() {
         Map<Long, LocalDate> out = new HashMap<>();
+        // 「久未训练」是按人算的：没有条件就会把别人的训练日当成本人的。
+        long userId = com.change.security.CurrentUser.requireId();
+
         jdbc.query(LAST_TRAINED_SQL, rs -> {
             String lastOn = rs.getString("last_on");
             // 聚合列在「有行」时不可能为 null（session_date 非空），这里只是不替数据库撒谎
             if (lastOn != null) {
                 out.put(rs.getLong("muscle_id"), LocalDate.parse(lastOn));
             }
-        });
+        }, userId);
         return out;
     }
 

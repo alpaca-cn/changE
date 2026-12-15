@@ -116,7 +116,10 @@ public class NutritionService {
     public Result recordMeal(MealInput input, String origin) {
         requireValid(input);
 
+        long userId = com.change.security.CurrentUser.requireId();
+
         Meal meal = new Meal();
+        meal.userId = userId;
         meal.mealDate = input.mealDate();
         meal.slot = input.slot();
         meal.eatenAt = input.eatenAt();
@@ -281,6 +284,12 @@ public class NutritionService {
     public void moveMeal(long mealId, String slot) {
         Meal meal = meals.findById(mealId)
                 .orElseThrow(() -> new IllegalArgumentException("找不到这一餐：" + mealId));
+        // 越权核对：别人的餐一律当作不存在（404 而不是 403）
+        if (meal.userId != null
+                && meal.userId != com.change.security.CurrentUser.requireId()) {
+            throw new IllegalArgumentException("找不到这一餐：" + meal.id);
+        }
+
         if (slot == null || !Meal.VALID_SLOTS.contains(slot)) {
             throw new IllegalArgumentException("餐次不合法：" + slot
                     + "（合法值 " + Meal.VALID_SLOTS + "）");
@@ -303,7 +312,13 @@ public class NutritionService {
      *
      * <p><b>日志是「可审计」，不是「可撤销」。</b> 通用回放故意拒绝删除
      * （ChangeLogService.undo 会抛：「回退它需要重建整行，包括主键」）。
-     * 所以删掉的一餐在日志里留得住痕迹，但**点撤销恢复不了** ——
+     * 所以删掉的一餐在日志里留得住痕迹，但**点撤销恢复不
+        // 越权核对：别人的餐一律当作不存在（404 而不是 403）
+        if (meal.userId != null
+                && meal.userId != com.change.security.CurrentUser.requireId()) {
+            throw new IllegalArgumentException("找不到这一餐：" + meal.id);
+        }
+了** ——
      * 这是当前的设计边界，不要在这里误以为能反悔。
      */
     @Transactional

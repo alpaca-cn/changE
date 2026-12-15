@@ -60,7 +60,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional
-class ProgressCacheTest {
+class ProgressCacheTest extends com.change.security.LoggedInTestBase {
 
     /** 测试自己的内存版缓存：有状态、可观测。生产代码不知道它的存在。 */
     @TestConfiguration

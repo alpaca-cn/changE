@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional
-class WorkoutServiceTest {
+class WorkoutServiceTest extends com.change.security.LoggedInTestBase {
 
     @Autowired WorkoutService workouts;
     @Autowired JdbcTemplate jdbc;

@@ -35,13 +35,20 @@ public class WeeklyVolumeService {
     /** 一周的容量。 */
     public record WeeklyVolume(LocalDate weekStart, LocalDate weekEnd, List<MuscleVolume> muscles) {}
 
+    /**
+     * 按肌群汇总本周已完成的组。
+     *
+     * <p><b>{@code s.user_id = ?} 是隔离的唯一防线。</b>这条 SQL 跨四张表聚合，
+     * 没有它就会把所有人的训练加在一起 —— 而结果看起来完全正常（数字更大而已），
+     * 不会报错。这类「静默错误」只能靠越权测试发现。
+     */
     private static final String ENTRIES_SQL =
             "SELECT em.muscle_group_id AS muscle_id, em.role AS role, COUNT(*) AS sets "
                     + "FROM workout_set ws "
                     + "JOIN session_exercise se ON se.id = ws.session_exercise_id "
                     + "JOIN workout_session s ON s.id = se.session_id "
                     + "JOIN exercise_muscle em ON em.exercise_id = se.exercise_id "
-                    + "WHERE s.session_date BETWEEN ? AND ? AND ws.completed = 1 "
+                    + "WHERE s.user_id = ? AND s.session_date BETWEEN ? AND ? AND ws.completed = 1 "
                     + "GROUP BY em.muscle_group_id, em.role";
 
     private final JdbcTemplate jdbc;
@@ -57,10 +64,15 @@ public class WeeklyVolumeService {
         LocalDate start = anyDay.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         LocalDate end = start.plusDays(6);
 
+        // 拿不到登录用户就抛异常，绝不退化成「查全部」。
+        // 未登录时这里的 requireId() 会抛 IllegalStateException，
+        // 由 SecurityConfig 的鉴权在前面拦成 401，走不到这行。
+        long userId = com.change.security.CurrentUser.requireId();
+
         List<VolumeCalculator.Entry> entries = jdbc.query(ENTRIES_SQL,
                 (rs, rowNum) -> new VolumeCalculator.Entry(
                         rs.getLong("muscle_id"), rs.getInt("sets"), rs.getString("role")),
-                start.toString(), end.toString());
+                userId, start.toString(), end.toString());
 
         Map<Long, Double> setsByMuscle = VolumeCalculator.accumulate(entries);
 

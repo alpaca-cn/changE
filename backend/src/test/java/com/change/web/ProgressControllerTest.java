@@ -43,7 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @org.springframework.test.context.ActiveProfiles("test")
 @AutoConfigureMockMvc
 @Transactional
-class ProgressControllerTest {
+class ProgressControllerTest extends com.change.security.LoggedInTestBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;

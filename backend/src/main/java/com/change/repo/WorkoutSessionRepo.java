@@ -13,6 +13,18 @@ import java.util.List;
  */
 public interface WorkoutSessionRepo extends JpaRepository<WorkoutSession, Long> {
 
+    /**
+     * 某个用户最近的若干次训练。
+     *
+     * <p>按 id 倒序而不是 session_date：同一天可能记两次，id 顺序 = 录入顺序，
+     * 稳定且与「最近」的直觉一致（后记的更新）。
+     */
+    List<WorkoutSession> findByUserIdOrderByIdDesc(Long userId);
+
+    /** 某个用户在某段时间内的训练。 */
+    List<WorkoutSession> findByUserIdAndSessionDateBetweenOrderBySessionDateDesc(
+            Long userId, LocalDate from, LocalDate to);
+
     /** 日期区间查询（含两端），最近的排前面。 */
     List<WorkoutSession> findBySessionDateBetweenOrderBySessionDateDesc(LocalDate from, LocalDate to);
 

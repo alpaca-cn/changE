@@ -120,7 +120,12 @@ public class WorkoutService {
     public Result recordSession(SessionInput input, String origin) {
         requireValid(input);
 
+        // **写入时必须定归属**：为 null 的话这条训练谁都查不到（也谁都可能查到），
+        // 而且是静默的 —— 记录看起来成功了，刷新后列表是空的。
+        long userId = com.change.security.CurrentUser.requireId();
+
         WorkoutSession session = new WorkoutSession();
+        session.userId = userId;
         session.sessionDate = input.sessionDate();
         session.startedAt = input.startedAt();
         session.endedAt = input.endedAt();
@@ -175,7 +180,12 @@ public class WorkoutService {
      * 也比加一张汇总表简单（那张表还得跟着写增删改三层）。
      */
     public List<SessionSummary> recentSessions() {
-        List<WorkoutSession> recent = sessions.findTop5ByOrderBySessionDateDesc();
+        // 只查自己的。原来那句不带条件，会返回**所有人**最近 5 次训练 ——
+        // 而且列表看起来完全正常（只是混了别人的），不报错，很难发现。
+        List<WorkoutSession> recent =
+                sessions.findByUserIdOrderByIdDesc(com.change.security.CurrentUser.requireId()).stream()
+                        .limit(5)
+                        .toList();
 
         // 一次把所有涉及的动作名取出来，避免在循环里逐个查
         List<Long> exerciseIds = recent.stream()
@@ -214,12 +224,25 @@ public class WorkoutService {
     }
 
     /** 一次训练的完整内容；找不到返回 {@link Optional#empty()}（调用方翻译成 404）。 */
+    /**
+     * 一次训练的详情。**只能看自己的。**
+     *
+     * <p>这是最容易越权的地方：接口按 id 直接取，用户改个数字就能看到别人的训练。
+     * 所以这里不靠「SQL 里加了条件」，而是在取到之后核对归属 ——
+     * 返回 empty 让上层变成 404（而不是 403：不告诉对方「这条存在但不是你的」）。
+     */
     public Optional<SessionDetail> sessionDetail(long sessionId) {
         Optional<WorkoutSession> found = sessions.findById(sessionId);
         if (found.isEmpty()) {
             return Optional.empty();
         }
         WorkoutSession s = found.get();
+
+        // **越权核对。** 比「SQL 里带条件」更直白：取到之后比一次归属。
+        // 不匹配时返回 empty 而不是抛 403 —— 不告诉对方「这条存在但不是你的」。
+        if (s.userId != null && s.userId != com.change.security.CurrentUser.requireId()) {
+            return Optional.empty();
+        }
         List<SessionExercise> ses = sessionExercises.findBySessionIdOrderByOrderIndexAsc(sessionId);
 
         Map<Long, Exercise> exerciseById = exercises
