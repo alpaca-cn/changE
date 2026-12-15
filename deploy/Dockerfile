@@ -30,7 +30,9 @@ RUN apk add --no-cache tzdata curl \
 COPY --from=build /src/app.jar app.jar
 
 # 4C8G 的机器上：应用堆 1.2G，给 ES 留出 2.5G
-ENV JAVA_OPTS="-Xms512m -Xmx1200m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+# 堆 1.1G：容器上限 1280M，留 180M 给元空间、线程栈与直接内存。
+# 写成跟上限一样大会被 OOMKilled，而不是抛 OutOfMemoryError —— 后者才有堆转储可查。
+ENV JAVA_OPTS="-Xms512m -Xmx1126m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/app/logs"
 
 EXPOSE 8080
 
