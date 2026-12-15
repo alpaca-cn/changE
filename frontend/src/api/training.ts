@@ -223,6 +223,19 @@ function refreshAccess(): Promise<string | null> {
   return refresher()
 }
 
+/**
+ * 登录态失效时的回调，由 `router` 注入。
+ *
+ * **不在这个模块里直接 import router**：api 层不该依赖路由层
+ * （会成环，且让 api 无法在纯单元测试里使用）。
+ * 注入一个函数，测试里可以塞空的。
+ */
+let onAuthLost: ((returnTo: string) => void) | null = null
+
+export function setAuthLostHandler(fn: (returnTo: string) => void) {
+  onAuthLost = fn
+}
+
 let tokenReader: () => string | null = () => null
 
 export function setTokenReader(reader: () => string | null) {
@@ -294,10 +307,17 @@ export async function callApi(
     if (fresh !== null) {
       return callApi(method, path, body, timeoutMs, { isRetry: true })
     }
+    // 刷新也失败 = 真的登不上了。
+    //
+    // **必须主动跳登录页**：否则用户看到的是「这一页加载失败」，
+    // 而刷新页面又能进去（因为 /auth 的判断在路由守卫里），
+    // 表现成「时好时坏」，很难自己想到是登录过期。
+    onAuthLost?.(window.location.pathname)
     throw new ApiError(401, '登录已过期，请重新登录')
   }
 
   if (res.status === 401) {
+    onAuthLost?.(window.location.pathname)
     throw new ApiError(401, '登录已过期，请重新登录')
   }
 

@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import type { Component } from 'vue'
 import { allRoutes } from '../nav'
-import { isLoggedIn, restoring, restoreSession } from '../stores/session'
+import { isLoggedIn, restoring, restoreSession, wireAuthLostHandler } from '../stores/session'
 
 import TodayView from '../views/TodayView.vue'
 import TrainingView from '../views/TrainingView.vue'
@@ -45,6 +45,12 @@ const routes: RouteRecordRaw[] = [
 export const router = createRouter({
   history: createWebHistory(),
   routes,
+})
+
+// token 彻底失效时（refresh 也失败）由 api 层回调到这里。
+// **放在 router 创建之后**：需要 push 才跳得了。
+wireAuthLostHandler((to) => {
+  void router.push(to)
 })
 
 /**
