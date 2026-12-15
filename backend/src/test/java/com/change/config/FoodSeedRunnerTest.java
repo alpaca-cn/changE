@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional
-class FoodSeedRunnerTest {
+class FoodSeedRunnerTest extends com.change.security.LoggedInTestBase {
 
     @Autowired FoodSeedRunner runner;
     @Autowired FoodRepo foods;

@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional
-class BodyMetricServiceTest {
+class BodyMetricServiceTest extends com.change.security.LoggedInTestBase {
 
     @Autowired BodyMetricService bodyMetrics;
     @Autowired JdbcTemplate jdbc;

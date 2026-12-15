@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional
-class FoodQueryServiceTest {
+class FoodQueryServiceTest extends com.change.security.LoggedInTestBase {
 
     @Autowired FoodQueryService query;
     @Autowired JdbcTemplate jdbc;

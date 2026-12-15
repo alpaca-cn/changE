@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
-class CreateFoodToolTest {
+class CreateFoodToolTest extends com.change.security.LoggedInTestBase {
 
     /** 每次运行唯一的后缀。见类注释里关于「测试跑在真库上」的说明。 */
     private static String uniq(String base) {

@@ -14,13 +14,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @AutoConfigureMockMvc
-class VolumeControllerTest {
+class VolumeControllerTest extends com.change.security.LoggedInTestBase {
 
     @Autowired MockMvc mvc;
 
     @Test
     void weekly_volume_accepts_an_iso_date_and_returns_all_muscles() throws Exception {
-        mvc.perform(get("/api/volume/weekly").param("date", "2026-10-14"))
+        perform(mvc, get("/api/volume/weekly").param("date", "2026-10-14").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.weekStart").value("2026-10-12"))
                 .andExpect(jsonPath("$.weekEnd").value("2026-10-18"))
@@ -31,7 +31,7 @@ class VolumeControllerTest {
 
     @Test
     void a_bad_date_is_a_400() throws Exception {
-        mvc.perform(get("/api/volume/weekly").param("date", "2026/10/14"))
+        perform(mvc, get("/api/volume/weekly").param("date", "2026/10/14").header("Authorization", bearerToken()))
                 .andExpect(status().isBadRequest());
     }
 }

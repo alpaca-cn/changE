@@ -101,7 +101,7 @@ class BodyMapControllerTest extends com.change.security.LoggedInTestBase {
         if (date != null) {
             request = request.param("date", date);
         }
-        return mvc.perform(request)
+        return perform(mvc, request)
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
     }
@@ -300,7 +300,7 @@ class BodyMapControllerTest extends com.change.security.LoggedInTestBase {
 
     @Test
     void a_bad_date_is_a_400_with_our_error_shape() throws Exception {
-        String body = mvc.perform(get("/api/body-map/volume").param("date", "2026/10/14"))
+        String body = perform(mvc, get("/api/body-map/volume").param("date", "2026/10/14").header("Authorization", bearerToken()))
                 .andExpect(status().isBadRequest())
                 .andReturn().getResponse().getContentAsString();
 

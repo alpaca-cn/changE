@@ -82,7 +82,7 @@ class ProgressControllerTest extends com.change.security.LoggedInTestBase {
     }
 
     private String getBody(long exerciseId) throws Exception {
-        return mvc.perform(get("/api/progress/" + exerciseId))
+        return perform(mvc, get("/api/progress/" + exerciseId).header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
     }
@@ -166,7 +166,7 @@ class ProgressControllerTest extends com.change.security.LoggedInTestBase {
         long missing = jdbc.queryForObject(
                 "SELECT COALESCE(MAX(id), 0) + 1000 FROM exercise", Long.class);
 
-        String body = mvc.perform(get("/api/progress/" + missing))
+        String body = perform(mvc, get("/api/progress/" + missing).header("Authorization", bearerToken()))
                 .andExpect(status().isNotFound())
                 .andReturn().getResponse().getContentAsString();
 

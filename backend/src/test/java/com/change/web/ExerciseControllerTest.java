@@ -11,6 +11,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.ArrayList;
@@ -70,7 +71,7 @@ class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
 
     @Test
     void status_reports_an_empty_library_before_import() throws Exception {
-        mvc.perform(get("/api/exercises/status"))
+        perform(mvc, get("/api/exercises/status").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.imported").value(0))
                 .andExpect(jsonPath("$.withChineseName").value(0))
@@ -79,37 +80,37 @@ class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
 
     @Test
     void import_then_unimport_roundtrip() throws Exception {
-        mvc.perform(post("/api/exercises/import"))
+        perform(mvc, post("/api/exercises/import").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.inserted").value(876))
                 .andExpect(jsonPath("$.musclesInserted").value(2741));
 
-        mvc.perform(get("/api/exercises/status"))
+        perform(mvc, get("/api/exercises/status").header("Authorization", bearerToken()))
                 .andExpect(jsonPath("$.imported").value(876))
                 .andExpect(jsonPath("$.withChineseName").value(876));
 
-        mvc.perform(post("/api/exercises/unimport"))
+        perform(mvc, post("/api/exercises/unimport").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.removed").value(876));
 
-        mvc.perform(get("/api/exercises/status"))
+        perform(mvc, get("/api/exercises/status").header("Authorization", bearerToken()))
                 .andExpect(jsonPath("$.imported").value(0))
                 .andExpect(jsonPath("$.everUnimported").value(true));
     }
 
     @Test
     void import_is_idempotent() throws Exception {
-        mvc.perform(post("/api/exercises/import"))
+        perform(mvc, post("/api/exercises/import").header("Authorization", bearerToken()))
                 .andExpect(jsonPath("$.inserted").value(876));
 
-        mvc.perform(post("/api/exercises/import"))
+        perform(mvc, post("/api/exercises/import").header("Authorization", bearerToken()))
                 .andExpect(jsonPath("$.inserted").value(0))
                 .andExpect(jsonPath("$.skipped").value(876));
     }
 
     @Test
     void unimport_on_a_never_imported_library_is_a_noop() throws Exception {
-        mvc.perform(post("/api/exercises/unimport"))
+        perform(mvc, post("/api/exercises/unimport").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.removed").value(0));
     }
@@ -120,7 +121,7 @@ class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
         jdbc.update("INSERT INTO exercise(name_en, name_zh, default_unit, category) "
                 + "VALUES ('ZZ Ctrl Selector', '选择器', 'kg', 'strength')");
 
-        mvc.perform(get("/api/exercises").param("q", "选择器"))
+        perform(mvc, get("/api/exercises").param("q", "选择器").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].nameZh").value("选择器"))
                 .andExpect(jsonPath("$[0].category").value("strength"));
@@ -132,16 +133,29 @@ class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
         jdbc.update("INSERT INTO exercise(name_en, default_unit) VALUES ('ZZ Ctrl LastPerf', 'kg')");
         long ex = jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
 
-        mvc.perform(get("/api/exercises/" + ex + "/last-performance"))
+        perform(mvc, get("/api/exercises/" + ex + "/last-performance").header("Authorization", bearerToken()))
                 .andExpect(status().isNoContent());
 
-        workouts.recordSession(new WorkoutService.SessionInput(java.time.LocalDate.of(2026, 10, 18),
-                null, null, null, null, null,
-                java.util.List.of(new WorkoutService.ExerciseInput(ex, null, null,
-                        java.util.List.of(new WorkoutService.SetInput("normal", 70.0, 5, null, false,
-                                null, null, true, null, null))))));
+        // **走 HTTP 而不是直接调 service**：MockMvc 的请求结束后会清掉
+        // SecurityContext，这时直接调 service 会撞上「没有登录用户」。
+        // 而且走接口更贴近真实链路 —— 这条测试本来就是验 HTTP 层的。
+        String sessionBody = """
+                {"sessionDate":"2026-10-18","title":null,"perceivedState":null,"note":null,
+                 "startedAt":null,"endedAt":null,
+                 "exercises":[{"exerciseId":%d,"note":null,"supersetGroup":null,
+                   "sets":[{"setType":"normal","weight":70.0,"repetitions":5,
+                            "durationSeconds":null,"perSide":false,"rir":null,
+                            "restSeconds":null,"completed":true,
+                            "targetWeight":null,"targetReps":null}]}]}
+                """.formatted(ex);
 
-        mvc.perform(get("/api/exercises/" + ex + "/last-performance"))
+        perform(mvc, post("/api/sessions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(sessionBody))
+                // 实录是 200（TrainingController 没标 @ResponseStatus(CREATED)）
+                .andExpect(status().isOk());
+
+        perform(mvc, get("/api/exercises/" + ex + "/last-performance").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sessionDate").value("2026-10-18"))
                 .andExpect(jsonPath("$.sets[0].weight").value(70.0));
@@ -176,7 +190,7 @@ class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
     }
 
     private String detailBody(long exerciseId) throws Exception {
-        return mvc.perform(get("/api/exercises/" + exerciseId))
+        return perform(mvc, get("/api/exercises/" + exerciseId).header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
     }
@@ -310,7 +324,7 @@ class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
         long missing = jdbc.queryForObject(
                 "SELECT COALESCE(MAX(id), 0) + 1000 FROM exercise", Long.class);
 
-        String body = mvc.perform(get("/api/exercises/" + missing))
+        String body = perform(mvc, get("/api/exercises/" + missing).header("Authorization", bearerToken()))
                 .andExpect(status().isNotFound())
                 .andReturn().getResponse().getContentAsString();
 
@@ -333,7 +347,7 @@ class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
      */
     @Test
     void the_real_pullover_has_the_same_number_of_lines_in_both_languages() throws Exception {
-        mvc.perform(post("/api/exercises/import")).andExpect(status().isOk());
+        perform(mvc, post("/api/exercises/import").header("Authorization", bearerToken())).andExpect(status().isOk());
         instructionsZhService.applyMappingFromClasspath();
 
         long ex = jdbc.queryForObject(
@@ -385,7 +399,7 @@ class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
     @Test
     void reimport_keeps_the_chinese_instructions_of_the_imported_library() throws Exception {
         // 1. 装一次库，并补上启动 Runner 会写的那些内容。
-        mvc.perform(post("/api/exercises/import"))
+        perform(mvc, post("/api/exercises/import").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.inserted").value(876));
         instructionsZhService.applyMappingFromClasspath();
@@ -395,7 +409,7 @@ class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
                 .as("初始状态：动作库里有中文做法").isNotNull().isNotBlank();
 
         // 2. 用户点了「移除动作库」：动作行被物理删除，中文做法一并消失。
-        mvc.perform(post("/api/exercises/unimport"))
+        perform(mvc, post("/api/exercises/unimport").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.removed").value(876));
         assertThat(jdbc.queryForObject(
@@ -403,7 +417,7 @@ class ExerciseControllerTest extends com.change.security.LoggedInTestBase {
                 .as("移除之后库里没有导入的动作").isEqualTo(0);
 
         // 3. 用户又点了「重新导入动作库」。
-        mvc.perform(post("/api/exercises/import"))
+        perform(mvc, post("/api/exercises/import").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.inserted").value(876));
 

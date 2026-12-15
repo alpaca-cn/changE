@@ -30,7 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:sqlite:${user.dir}/target/data/nutrition-controller.db"
                 + "?busy_timeout=5000&foreign_keys=true&journal_mode=WAL"
 })
-class NutritionControllerTest {
+class NutritionControllerTest extends com.change.security.LoggedInTestBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -79,7 +79,7 @@ class NutritionControllerTest {
                 }
                 """.formatted(rice, rice);
 
-        mvc.perform(post("/api/meals").contentType(MediaType.APPLICATION_JSON).content(body))
+        perform(mvc, post("/api/meals").contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mealId").isNumber())
                 .andExpect(jsonPath("$.items").value(2))
@@ -93,7 +93,7 @@ class NutritionControllerTest {
         String body = """
                 { "mealDate": "2026-10-19", "slot": "lunch", "items": [] }
                 """;
-        mvc.perform(post("/api/meals").contentType(MediaType.APPLICATION_JSON).content(body))
+        perform(mvc, post("/api/meals").contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization", bearerToken()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").exists());
     }
@@ -107,7 +107,7 @@ class NutritionControllerTest {
                   "items": [ { "foodId": %d, "amount": 100 } ] }
                 """.formatted(rice);
 
-        mvc.perform(post("/api/meals").contentType(MediaType.APPLICATION_JSON).content(body))
+        perform(mvc, post("/api/meals").contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization", bearerToken()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("餐次不合法")));
     }
@@ -126,7 +126,7 @@ class NutritionControllerTest {
                   ] }
                 """.formatted(rice);
 
-        mvc.perform(post("/api/meals").contentType(MediaType.APPLICATION_JSON).content(body))
+        perform(mvc, post("/api/meals").contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization", bearerToken()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").exists());
 
@@ -149,7 +149,7 @@ class NutritionControllerTest {
                 { "mealDate": "2026-10-19", "slot": "%s", "eatenAt": "2026-10-19T12:30",
                   "items": [ { "foodId": %d, "amount": %s, "unitName": %s } ] }
                 """.formatted(slot, foodId, String.valueOf(amount), unit);
-        String created = mvc.perform(post("/api/meals").contentType(MediaType.APPLICATION_JSON).content(body))
+        String created = perform(mvc, post("/api/meals").contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         return com.jayway.jsonpath.JsonPath.read(created, "$.mealId");
@@ -160,7 +160,7 @@ class NutritionControllerTest {
         long rice = newFood("ZZ Ctrl 读一餐", "碗", 150);
         int mealId = postMeal(rice, "lunch", 1, "碗");
 
-        mvc.perform(get("/api/meals/" + mealId))
+        perform(mvc, get("/api/meals/" + mealId).header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.slot").value("lunch"))
                 .andExpect(jsonPath("$.items.length()").value(1))
@@ -172,7 +172,7 @@ class NutritionControllerTest {
 
     @Test
     void an_unknown_meal_is_404_carrying_our_reason() throws Exception {
-        mvc.perform(get("/api/meals/999999"))
+        perform(mvc, get("/api/meals/999999").header("Authorization", bearerToken()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error").value("找不到这一餐: 999999"));
     }
@@ -183,14 +183,14 @@ class NutritionControllerTest {
         postMeal(rice, "breakfast", 1, "碗");   // 150 kcal
         postMeal(rice, "lunch", 2, "碗");       // 300 kcal
 
-        mvc.perform(get("/api/meals").param("date", "2026-10-19"))
+        perform(mvc, get("/api/meals").param("date", "2026-10-19").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
                 // 按录入顺序（breakfast 先记）
                 .andExpect(jsonPath("$[0].slot").value("breakfast"))
                 .andExpect(jsonPath("$[1].items.length()").value(1));
 
-        mvc.perform(get("/api/nutrition/daily").param("date", "2026-10-19"))
+        perform(mvc, get("/api/nutrition/daily").param("date", "2026-10-19").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.date").value("2026-10-19"))
                 .andExpect(jsonPath("$.meals").value(2))
@@ -202,19 +202,19 @@ class NutritionControllerTest {
     @Test
     void an_empty_day_is_200_with_all_zeros() throws Exception {
         // **不是 404**：刚装上的人打开今日页，看到的是「今天 0 千卡」，不是「查不到」。
-        mvc.perform(get("/api/nutrition/daily").param("date", "2030-01-01"))
+        perform(mvc, get("/api/nutrition/daily").param("date", "2030-01-01").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.meals").value(0))
                 .andExpect(jsonPath("$.nutrition.kcal").value(0.0));
 
-        mvc.perform(get("/api/meals").param("date", "2030-01-01"))
+        perform(mvc, get("/api/meals").param("date", "2030-01-01").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
     void a_bad_date_is_a_400() throws Exception {
-        mvc.perform(get("/api/nutrition/daily").param("date", "2026/10/19"))
+        perform(mvc, get("/api/nutrition/daily").param("date", "2026/10/19").header("Authorization", bearerToken()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").exists());
     }
@@ -225,7 +225,7 @@ class NutritionControllerTest {
     void lists_foods_through_the_api() throws Exception {
         newFood("ZZ Ctrl 选择器", null, 0);
 
-        mvc.perform(get("/api/foods").param("q", "ZZ Ctrl 选择器"))
+        perform(mvc, get("/api/foods").param("q", "ZZ Ctrl 选择器").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].nameZh").value("ZZ Ctrl 选择器"))
                 // 每 100 克的值必须跟着回来：前端预览要用，少一个界面会显示 NaN
@@ -240,7 +240,7 @@ class NutritionControllerTest {
         // 但界面要在录入时就把大概热量显示出来。
         newFood("ZZ Ctrl 预览", "碗", 150);
 
-        mvc.perform(get("/api/foods").param("q", "ZZ Ctrl 预览"))
+        perform(mvc, get("/api/foods").param("q", "ZZ Ctrl 预览").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].portions[0].unitName").value("碗"))
                 .andExpect(jsonPath("$[0].portions[0].grams").value(150.0));

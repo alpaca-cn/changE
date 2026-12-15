@@ -32,7 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @AutoConfigureMockMvc
-class CustomFoodTest {
+class CustomFoodTest extends com.change.security.LoggedInTestBase {
 
     @Autowired MockMvc mvc;
 
@@ -57,7 +57,7 @@ class CustomFoodTest {
         // 一份 400 克，含蛋白 28.8 克、脂肪 12 克、碳水 40 克
         String payload = body("nameZh", name, "grams", 400,
                 "protein", 28.8, "fat", 12, "carb", 40);
-        mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
+        perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isOk())
                 // 库里的 CHECK 约束只允许 manual / cn-food-table / agent / takeout
                 .andExpect(jsonPath("$.source").value("manual"))
@@ -75,7 +75,7 @@ class CustomFoodTest {
         // 一份 100 克：蛋白 10、脂肪 5、碳水 20 -> 4*10 + 4*20 + 9*5 = 165
         String payload = body("nameZh", name, "grams", 100,
                 "protein", 10, "fat", 5, "carb", 20);
-        mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
+        perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.per100.kcal").value(165.0));
     }
@@ -87,7 +87,7 @@ class CustomFoodTest {
         // 但包装上的热量含了别的东西，要用用户的。
         String payload = body("nameZh", name, "grams", 100,
                 "protein", 10, "fat", 5, "carb", 0, "kcal", 200);
-        mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
+        perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.per100.kcal").value(200.0));
     }
@@ -97,10 +97,10 @@ class CustomFoodTest {
         String name = uniq("测试沙县小吃D");
         String payload = body("nameZh", name, "grams", 350,
                 "protein", 20, "fat", 15, "carb", 60);
-        mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
+        perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isOk());
 
-        String found = mvc.perform(get("/api/foods").param("q", name))
+        String found = perform(mvc, get("/api/foods").param("q", name))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(found).contains(name);
@@ -110,9 +110,9 @@ class CustomFoodTest {
     void 重名被拒并提示直接搜它() throws Exception {
         String name = uniq("测试重名E");
         String payload = body("nameZh", name, "grams", 100, "protein", 5);
-        mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
+        perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isOk());
-        mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
+        perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(
                         org.hamcrest.Matchers.containsString("已经有")));
@@ -123,7 +123,7 @@ class CustomFoodTest {
         int i = 0;
         for (Object grams : new Object[]{null, 0}) {
             String name = uniq("测试份量F" + i++);
-            mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON)
+            perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON)
                             .content(body("nameZh", name, "grams", grams, "protein", 5)))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error").value(
@@ -134,7 +134,7 @@ class CustomFoodTest {
     @Test
     void 什么都不填被拒() throws Exception {
         String name = uniq("测试空G");
-        mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON)
+        perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON)
                         .content(body("nameZh", name, "grams", 100)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(
@@ -143,7 +143,7 @@ class CustomFoodTest {
 
     @Test
     void 名字为空被拒() throws Exception {
-        mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON)
+        perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON)
                         .content(body("nameZh", "   ", "grams", 100, "protein", 5)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(
@@ -155,7 +155,7 @@ class CustomFoodTest {
         String name = uniq("测试离谱H");
         // 一份只填 50 克却写了 600 千卡 -> 每 100 克 1200 千卡，超过 800 的上界。
         // 不拦的话用户下次吃 300 克会看到 3600 千卡，而没人解释得清。
-        mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON)
+        perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON)
                         .content(body("nameZh", name, "grams", 50, "kcal", 600)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(
@@ -165,7 +165,7 @@ class CustomFoodTest {
     @Test
     void 负数被拒() throws Exception {
         String name = uniq("测试负数I");
-        mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON)
+        perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON)
                         .content(body("nameZh", name, "grams", 100, "protein", -5)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(
@@ -176,7 +176,7 @@ class CustomFoodTest {
     void 建好后带一个1份的份量单位() throws Exception {
         String name = uniq("测试份量单位J");
         // 用户是按「份」想的；没有这个单位，他下次录入还得自己算克数
-        String created = mvc.perform(post("/api/foods").contentType(MediaType.APPLICATION_JSON)
+        String created = perform(mvc, post("/api/foods").contentType(MediaType.APPLICATION_JSON)
                         .content(body("nameZh", name, "grams", 250, "protein", 10)))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();

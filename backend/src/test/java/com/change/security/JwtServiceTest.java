@@ -14,8 +14,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * JWT 与 refresh 的单元测试。
  *
- * <p>**需要 Redis**（refresh 存那里）。本地跑前先起 dev 容器：
- * `docker compose -f docker-compose.dev.yml up -d redis`
+ * <p><b>需要 Redis</b>（refresh 存在那里）。Redis 不可用时**整个类跳过**，
+ * 而不是红一片 —— 这个类的价值是验证 token 逻辑，不是验证「你的 Redis 起没起」。
+ * 用 `Assumptions.assumeTrue` 而不是 try-catch：跳过的理由会显示在报告里。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -24,6 +25,22 @@ class JwtServiceTest {
     @Autowired JwtService jwt;
     @Autowired RefreshTokenStore refresh;
     @Autowired StringRedisTemplate redis;
+
+    /**
+     * Redis 不可用就跳过。
+     *
+     * <p>本地只写代码、不起中间件时（很常见），这个类应当是「跳过」而不是
+     * 「40 个红里的一个」—— 后者会淹没真正的失败。
+     */
+    @org.junit.jupiter.api.BeforeEach
+    void requireRedis() {
+        try {
+            redis.opsForValue().get("healthcheck");
+        } catch (RuntimeException e) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false,
+                    "Redis 不可用，跳过：" + e.getMessage());
+        }
+    }
 
     @Test
     void a_valid_access_token_round_trips() {

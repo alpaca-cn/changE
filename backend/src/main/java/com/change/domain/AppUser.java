@@ -1,6 +1,8 @@
 package com.change.domain;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 
@@ -55,6 +57,19 @@ public class AppUser {
     @Column(nullable = false)
     public boolean enabled = true;
 
+    /**
+     * 注册时间。
+     *
+     * <p><b>`@JdbcTypeCode(TIMESTAMP)` 不是装饰。</b>默认映射走 JDBC 的
+     * {@code setTimestamp()}，而 xerial 驱动在 {@code date_class=integer}（默认）
+     * 下会把它存成**纪元毫秒整数**；读回来时 Hibernate 拿整数去解析
+     * {@code yyyy-MM-dd HH:mm:ss.SSS}，抛
+     * {@code Unparseable date: "1797335718569"}。
+     *
+     * <p>这个坑在 {@code WorkoutSession.sessionDate} 上已经踩过一次
+     * （见那里的注释），这里是同一个原因的第二次。
+     */
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     @Column(name = "created_at", nullable = false)
     public LocalDateTime createdAt;
 

@@ -218,11 +218,29 @@ class UserIsolationTest {
 
     // ── 辅助 ──────────────────────────────────────────────────
 
-    /** 动作库是全局共享的，取一条现成的。 */
+    /**
+     * 建一个动作，**并挂上一块肌肉**（全局字典，不归属任何人）。
+     *
+     * <p>为什么必须挂肌肉：周容量的 SQL 要 JOIN `exercise_muscle` 才知道
+     * 这组训练算到哪块肌群。只建动作不建关联的话，容量永远是 0 ——
+     * 而那不是 bug，是数据不全。
+     *
+     * <p>为什么不用「取现成的」：测试 profile 下动作库不一定导入过，
+     * 依赖环境数据的测试会在别人机器上无缘无故地红。
+     */
     private long existingExerciseId() {
-        Long id = jdbc.queryForObject("SELECT MIN(id) FROM exercise", Long.class);
-        assertThat(id).as("动作库应当已有数据（启动时导入）").isNotNull();
-        return id;
+        jdbc.update("INSERT INTO exercise(name_en, is_compound, default_unit, archived)"
+                + " VALUES (?, 1, ?, 0)", "isolation-test-exercise", "kg");
+        long exerciseId = jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
+
+        // 主肌群挂一块（muscle_group 是全局字典，一定有数据）
+        Long muscleId = jdbc.queryForObject(
+                "SELECT MIN(id) FROM muscle_group", Long.class);
+        assertThat(muscleId).as("肌群字典应当有数据").isNotNull();
+        jdbc.update("INSERT INTO exercise_muscle(exercise_id, muscle_group_id, role)"
+                + " VALUES (?, ?, 'primary')", exerciseId, muscleId);
+
+        return exerciseId;
     }
 
     private long newFood(String nameZh) {

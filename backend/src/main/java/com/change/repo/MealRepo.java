@@ -16,6 +16,14 @@ import java.util.List;
  */
 public interface MealRepo extends JpaRepository<Meal, Long> {
 
-    /** 某一天的餐，按录入顺序。 */
+    /** 某一天的餐，按录入顺序。**不要直接用**：它不带用户条件，会返回所有人的。 */
     List<Meal> findByMealDateOrderByIdAsc(LocalDate mealDate);
+
+    /**
+     * 某个用户某一天的餐，按录入顺序。
+     *
+     * <p>这是读路径该用的那个。上面那个不带条件的留着只是为了让编译期能发现
+     * 「谁还在用它」—— 正式代码里不该出现。
+     */
+    List<Meal> findByUserIdAndMealDateOrderByIdAsc(Long userId, LocalDate mealDate);
 }

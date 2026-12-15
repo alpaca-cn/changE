@@ -166,7 +166,10 @@ public class NutritionService {
      * 一天 4 餐就是 20 次往返，而它们本来是一条查询。
      */
     public List<MealDetail> mealsOn(LocalDate date) {
-        List<Meal> dayMeals = meals.findByMealDateOrderByIdAsc(date);
+        // **必须带用户条件。** 原来用的是不带条件的那个，
+        // 于是「今天吃了什么」会把所有人的餐都列出来 —— 不报错，只是多。
+        List<Meal> dayMeals = meals.findByUserIdAndMealDateOrderByIdAsc(
+                com.change.security.CurrentUser.requireId(), date);
         if (dayMeals.isEmpty()) {
             return List.of();
         }
@@ -284,6 +287,7 @@ public class NutritionService {
     public void moveMeal(long mealId, String slot) {
         Meal meal = meals.findById(mealId)
                 .orElseThrow(() -> new IllegalArgumentException("找不到这一餐：" + mealId));
+
         // 越权核对：别人的餐一律当作不存在（404 而不是 403）
         if (meal.userId != null
                 && meal.userId != com.change.security.CurrentUser.requireId()) {
@@ -325,6 +329,12 @@ public class NutritionService {
     public void deleteMeal(long mealId) {
         Meal meal = meals.findById(mealId)
                 .orElseThrow(() -> new IllegalArgumentException("找不到这一餐：" + mealId));
+
+        // 越权核对：别人的餐一律当作不存在（404 而不是 403）
+        if (meal.userId != null
+                && meal.userId != com.change.security.CurrentUser.requireId()) {
+            throw new IllegalArgumentException("找不到这一餐：" + meal.id);
+        }
 
         for (MealItem item : items.findByMealIdOrderByOrderIndexAsc(mealId)) {
             changeLog.recordDelete("meal_item", item.id, itemSnapshot(item), USER_ORIGIN, null);

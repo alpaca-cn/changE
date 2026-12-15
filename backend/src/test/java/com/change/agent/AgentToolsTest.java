@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @Transactional
-class AgentToolsTest {
+class AgentToolsTest extends com.change.security.LoggedInTestBase {
 
     @Autowired AgentTools tools;
     @Autowired JdbcTemplate jdbc;
@@ -139,7 +139,7 @@ class AgentToolsTest {
  */
 @SpringBootTest
 @Transactional
-class AgentServiceTest {
+class AgentServiceTest extends com.change.security.LoggedInTestBase {
 
     @Autowired AgentTools tools;
     @Autowired com.change.service.ChangeLogService changeLog;

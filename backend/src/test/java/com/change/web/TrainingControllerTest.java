@@ -26,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:sqlite:${user.dir}/target/data/training-controller.db"
                 + "?busy_timeout=5000&foreign_keys=true&journal_mode=WAL"
 })
-class TrainingControllerTest {
+class TrainingControllerTest extends com.change.security.LoggedInTestBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -65,7 +65,7 @@ class TrainingControllerTest {
                 }
                 """.formatted(bench);
 
-        mvc.perform(post("/api/sessions").contentType(MediaType.APPLICATION_JSON).content(body))
+        perform(mvc, post("/api/sessions").contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.exercises").value(1))
                 .andExpect(jsonPath("$.sets").value(2))
@@ -77,7 +77,7 @@ class TrainingControllerTest {
         String body = """
                 { "sessionDate": "2026-10-18", "exercises": [] }
                 """;
-        mvc.perform(post("/api/sessions").contentType(MediaType.APPLICATION_JSON).content(body))
+        perform(mvc, post("/api/sessions").contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization", bearerToken()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").exists());
     }
@@ -90,22 +90,22 @@ class TrainingControllerTest {
                   "exercises": [ { "exerciseId": %d, "sets": [ { "weight": 100, "repetitions": 5, "completed": true } ] } ] }
                 """.formatted(bench);
 
-        String created = mvc.perform(post("/api/sessions").contentType(MediaType.APPLICATION_JSON).content(body))
+        String created = perform(mvc, post("/api/sessions").contentType(MediaType.APPLICATION_JSON).content(body).header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         int sessionId = com.jayway.jsonpath.JsonPath.read(created, "$.sessionId");
 
-        mvc.perform(get("/api/sessions/" + sessionId))
+        perform(mvc, get("/api/sessions/" + sessionId).header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("腿日"))
                 .andExpect(jsonPath("$.exercises[0].exerciseId").value((int) bench))
                 .andExpect(jsonPath("$.exercises[0].sets[0].weight").value(100.0));
 
-        mvc.perform(get("/api/sessions/recent"))
+        perform(mvc, get("/api/sessions/recent").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").isNumber());
 
-        mvc.perform(get("/api/sessions/999999"))
+        perform(mvc, get("/api/sessions/999999").header("Authorization", bearerToken()))
                 .andExpect(status().isNotFound());
     }
 
@@ -130,7 +130,7 @@ class TrainingControllerTest {
      */
     @Test
     void a_missing_session_carries_our_reason_not_springs_default_error_body() throws Exception {
-        mvc.perform(get("/api/sessions/999999"))
+        perform(mvc, get("/api/sessions/999999").header("Authorization", bearerToken()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error").value("找不到这次训练: 999999"))
                 // 恒真（MockMvc 不跑 /error 页）；真正的守卫在 Rust 侧的真机 e2e

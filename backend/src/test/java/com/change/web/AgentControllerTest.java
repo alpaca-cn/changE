@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
 @AutoConfigureMockMvc
-class AgentControllerTest {
+class AgentControllerTest extends com.change.security.LoggedInTestBase {
 
     @Autowired MockMvc mvc;
     @Autowired AgentSettingsStore settings;
@@ -42,18 +42,18 @@ class AgentControllerTest {
 
     @Test
     void 没配置时_configured_是_false() throws Exception {
-        mvc.perform(get("/api/agent/config"))
+        perform(mvc, get("/api/agent/config").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.configured").value(false));
     }
 
     @Test
     void 写了配置之后回传里没有_key() throws Exception {
-        mvc.perform(post("/api/agent/config")
+        perform(mvc, post("/api/agent/config")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"baseUrl":"https://api.example.com/v1","model":"m-1","apiKey":"sk-secret-xyz"}
-                                """))
+                                """).header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.configured").value(true))
                 .andExpect(jsonPath("$.model").value("m-1"))
@@ -63,7 +63,7 @@ class AgentControllerTest {
                         org.hamcrest.Matchers.containsString("sk-secret-xyz"))))
                 .andExpect(jsonPath("$.apiKey").doesNotExist());
 
-        mvc.perform(get("/api/agent/config"))
+        perform(mvc, get("/api/agent/config").header("Authorization", bearerToken()))
                 .andExpect(jsonPath("$.configured").value(true))
                 .andExpect(jsonPath("$.apiKey").doesNotExist())
                 .andExpect(content().string(org.hamcrest.Matchers.not(
@@ -72,14 +72,14 @@ class AgentControllerTest {
 
     @Test
     void 部分更新不会把没传的字段清空() throws Exception {
-        mvc.perform(post("/api/agent/config").contentType(MediaType.APPLICATION_JSON)
+        perform(mvc, post("/api/agent/config").contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"baseUrl":"https://a/v1","model":"m-1","apiKey":"k-1"}
-                        """));
+                        """).header("Authorization", bearerToken()));
 
         // 只改 model：baseUrl 与 key 必须留着，否则用户会看到「配置了但用不了」
-        mvc.perform(post("/api/agent/config").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"m-2\"}"))
+        perform(mvc, post("/api/agent/config").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"m-2\"}").header("Authorization", bearerToken()))
                 .andExpect(jsonPath("$.model").value("m-2"))
                 .andExpect(jsonPath("$.baseUrl").value("https://a/v1"))
                 .andExpect(jsonPath("$.configured").value(true));
@@ -88,8 +88,8 @@ class AgentControllerTest {
     @Test
     void 没配置时对话返回_400_并提示去设置() throws Exception {
         // 不能是 500：对用户来说「没配 key」是他能改的事，不是服务器坏了
-        mvc.perform(post("/api/agent/chat").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"message\":\"今天练什么\"}"))
+        perform(mvc, post("/api/agent/chat").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"今天练什么\"}").header("Authorization", bearerToken()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(
                         org.hamcrest.Matchers.containsString("设置")));
@@ -97,18 +97,18 @@ class AgentControllerTest {
 
     @Test
     void 空消息是_400() throws Exception {
-        mvc.perform(post("/api/agent/config").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"baseUrl\":\"https://a/v1\",\"model\":\"m\",\"apiKey\":\"k\"}"));
+        perform(mvc, post("/api/agent/config").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"baseUrl\":\"https://a/v1\",\"model\":\"m\",\"apiKey\":\"k\"}").header("Authorization", bearerToken()));
 
-        mvc.perform(post("/api/agent/chat").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"message\":\"   \"}"))
+        perform(mvc, post("/api/agent/chat").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"   \"}").header("Authorization", bearerToken()))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
     void 没有可回退的改动时_undo_是_400_而不是_500() throws Exception {
         // 「当前状态下做不了」对调用方是 400。500 会让用户以为服务器坏了。
-        mvc.perform(post("/api/agent/undo"))
+        perform(mvc, post("/api/agent/undo").header("Authorization", bearerToken()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(
                         org.hamcrest.Matchers.containsString("没有可回退")));
@@ -116,7 +116,7 @@ class AgentControllerTest {
 
     @Test
     void history_在没有对话时是空数组_不是_404() throws Exception {
-        mvc.perform(get("/api/agent/history"))
+        perform(mvc, get("/api/agent/history").header("Authorization", bearerToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isArray());
     }
