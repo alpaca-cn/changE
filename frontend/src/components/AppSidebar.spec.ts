@@ -19,9 +19,9 @@ describe('侧边栏', () => {
     expect(labels).toEqual(['记录', '分析', '助手', '我的'])
   })
 
-  it('渲染全部 9 个入口', () => {
+  it('渲染全部 10 个入口', () => {
     const w = mountWithRouter()
-    expect(w.findAll('.nav-item')).toHaveLength(9)
+    expect(w.findAll('.nav-item')).toHaveLength(10)
   })
 
   it('「我的」分组带 pinned 类（由它决定分隔线与贴底）', () => {
@@ -55,17 +55,17 @@ describe('侧边栏', () => {
   })
 
   it('每个入口都渲染「编号 + 中文 + 小字母英文」三件套', () => {
-    // 2026-10-21 换语言：单字图标（今/训/食…）换成 01..09 编号 + 英文副名。
+    // 2026-10-21 换语言：单字图标（今/训/食…）换成 01..10 编号 + 英文副名。
     // 编号是跨分组连续的，不是每组从 01 重开——那样会出现两个 01。
     const w = mountWithRouter()
     const items = w.findAll('.nav-item')
     expect(items.map((n) => n.find('.no').text())).toEqual([
-      '01', '02', '03', '04', '05', '06', '07', '08', '09',
+      '01', '02', '03', '04', '05', '06', '07', '08', '09', '10',
     ])
     const ens = items.map((n) => n.find('.tw em').text())
     expect(ens).toEqual([
       'Today', 'Training', 'Nutrition', 'Body Map', 'Progress', 'Body',
-      'Agent', 'Settings', 'About',
+      'Agent', 'Knowledge', 'Settings', 'About',
     ])
     // 中文名仍然在（编号不能替代它）
     expect(items.map((n) => n.find('.tw b').text())).toEqual(

@@ -17,7 +17,7 @@ describe('路由表', () => {
     }
   })
 
-  it('9 个入口各绑到不同的组件', () => {
+  it('10 个入口各绑到不同的组件', () => {
     // 上一条只要求「有组件」——把 /body 也指向 BodyMapView.vue 它照样绿。
     // BodyDataView.vue 与 BodyMapView.vue 是最容易搞混的一对，
     // 这条断言守住每个入口拿到的是自己的那一页。
@@ -25,6 +25,14 @@ describe('路由表', () => {
       (item) => router.resolve(item.path).matched[0]?.components?.default,
     )
     expect(new Set(comps).size).toBe(comps.length)
+  })
+
+  it('知识库 /kb 有独立路由与名字 knowledge', () => {
+    const resolved = router.resolve('/kb')
+    expect(resolved.name).toBe('knowledge')
+    expect(resolved.matched.length).toBeGreaterThan(0)
+    // 非 public：由登录守卫照常拦住未登录访问
+    expect(resolved.meta.public).toBeUndefined()
   })
 
   it('根路径重定向到今日', () => {

@@ -31,12 +31,30 @@ describe('导航分组', () => {
     for (const r of routes) expect(r.label.length).toBeGreaterThan(0)
   })
 
-  it('覆盖设计文档列出的全部 9 项', () => {
+  it('覆盖全部 10 项（助手组新增知识库，编号顺延）', () => {
     expect(allRoutes().map((r) => r.label)).toEqual([
       '今日', '训练记录', '饮食记录',
       '人体图', '进步曲线', '身体数据',
-      '智能体对话',
+      '智能体对话', '知识库',
       '设置', '关于与致谢',
+    ])
+  })
+
+  it('知识库在「助手」组、路径 /kb、英文副名 Knowledge', () => {
+    // 与智能体同组：它既是独立页面，也是智能体检索增强的数据来源。
+    const item = allRoutes().find((r) => r.path === '/kb')!
+    expect(item).toBeTruthy()
+    expect(item.name).toBe('knowledge')
+    expect(item.label).toBe('知识库')
+    expect(item.labelEn).toBe('Knowledge')
+    expect(item.no).toBe('08')
+    const assistant = NAV_GROUPS.find((g) => g.label === '助手')!
+    expect(assistant.items.map((i) => i.path)).toEqual(['/agent', '/kb'])
+  })
+
+  it('编号 01..10 跨分组连续且不重复', () => {
+    expect(allRoutes().map((r) => r.no)).toEqual([
+      '01', '02', '03', '04', '05', '06', '07', '08', '09', '10',
     ])
   })
 })

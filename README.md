@@ -1,44 +1,40 @@
 # changE
 
-一个健身记录 + 知识库问答的 **Web 应用**。多用户注册登录，Deploy 在阿里云上，浏览器打开即用。
+一个健身记录 + 知识库问答的 **多用户 Web 应用**：浏览器打开即用，记录训练 / 饮食 / 身体数据，
+上传自己的文档（体检报告、训练笔记、截图）做检索增强，再让智能体用自然语言帮你记、帮你查。
 
 - **记录**：训练（组 / 组类型 / 主观状态）、饮食、身体数据
 - **分析**：可点选的人体图（2D + 3D，按肌群与子部位上色）、进步曲线
-- **智能体**：接自己的大模型 API，用自然语言记录、拍照识别饮食
-- **数据**：一键备份、带写入日志
+- **知识库**：分片直传 MinIO → Tika/OCR 解析 → 混合分块 → DashScope 向量化 → ES 检索
+  （BM25 + kNN + 原生 RRF；老版本 ES 自动回退到应用侧 RRF）
+- **智能体**：接 OpenAI 兼容的大模型，用自然语言记录、拍照识别饮食（目前非流式；流式在 P5）
+- **账号**：邮箱验证码注册 / 登录 / 双 token（access 内存 + refresh httpOnly cookie）/ 重置密码；
+  每条数据按 `user_id` 隔离
+- **数据**：每次写入记 `change_log`，智能体的改动可撤销
 
-> 2026-12-11 起**不再分发桌面安装包**。桌面端代码归档在 `desktop` 分支。
-
-<p align="center">
-  <img src="docs/images/today.png" width="49%" alt="今日：本周进度、今日摄入、17 块肌群的容量条">
-  <img src="docs/images/body-map.png" width="49%" alt="人体图：可点选的 3D 模型，按子部位上色">
-</p>
+> 2026-12-11 起 `main` 是 Web 版。桌面端（Tauri 2 + 本地 SQLite）已归档到 `desktop` 分支，
+> 不再在 `main` 上分发安装包。
 
 ---
 
-## 下载安装
+## 当前进度
 
-到 [Releases](https://github.com/alpaca-cn/changE/releases) 下 `changE_<版本>_x64-setup.exe`，
-双击安装即可。约 107 MB（80 MB 后端 + 49 MB Java 运行时）。
-
-- **Windows 10/11 x64**
-- 首次启动会导入动作库，约 10 秒
-- 数据在 `%APPDATA%\changE\`：`change.db` 是全部记录，`agent.json` 是模型配置
-  （含 API key，**不要**把这个文件发给别人）
-
-**装更新时先退出应用**，否则安装包写不进 `runtime\bin\java.dll`。安装程序会尝试
-自动关掉它；如果之前强制结束过应用、留下一个孤儿 `java.exe`，在任务管理器里结束它。
-
-### 自动更新
-
-应用内「关于与致谢 → 检查更新」会读版本清单并自动下载安装。
-
-清单有两份，**除下载地址外内容完全一致**：
-
-| 清单 | 下载地址指向 | 什么时候用 |
+| 阶段 | 内容 | 状态 |
 |---|---|---|
-| 阿里云 OSS | OSS | 正常情况（国内几秒） |
-| GitHub | GitHub 资产 | OSS 访问不了时兜底 |
+| P0 | 桌面端归档、前端改浏览器直连、Docker Compose 骨架 | 完成 |
+| P1 | 认证：注册 / 登录 / 双 token / 刷新 / 重置 | 完成 |
+| P1.5 | 多用户隔离（14 张表里的 8 张加 `user_id`，读路径逐条过滤） | 完成 |
+| P3 | 文件上传：分片预签名直传 + MinIO 合并 + Tika/OCR 解析 + 混合分块 | 完成 |
+| P4 | RAG 检索：DashScope embedding + ES 双路 + RRF + 调试接口 + `/kb` 页面 | 完成 |
+| P5 | 智能体 + WebSocket 流式 + `search_knowledge` 工具 + 管理员统一模型配置 | 待做 |
+| P6 | 部署收尾：MySQL profile/迁移、HTTPS、备份、监控 | 待做（见下） |
+
+**P6 上线前还差的事**（细节见 [`docs/2026-12-16-P3P4-交接报告.md`](docs/2026-12-16-P3P4-交接报告.md) 第 6 节）：
+
+1. **MySQL 运行时**：开发/测试库仍是 SQLite；compose 虽起了 MySQL，但缺 MySQL profile 与 MySQL 版迁移，
+   直接 `docker compose up` 时 `app` 起不来。
+2. 服务器装 ES 8.15 + IK 分词插件；`.env` 里填 `MINIO_PUBLIC_ENDPOINT`。
+3. 真机验证 MinIO / ES RRF / DashScope / OCR（本地开发没有起过这些服务，只有桩测试）。
 
 ---
 
@@ -46,80 +42,99 @@
 
 | 层 | 选型 |
 |---|---|
-| 外壳 | **Tauri 2**（Rust）：窗口、单实例、进程管理、自动更新 |
-| 前端 | Vue 3 + TypeScript + Vite + Pinia + Vue Router |
-| 后端 | **Spring Boot 3**（Java）+ SQLite + Flyway |
-| 3D | Three.js + Z-Anatomy 解剖模型（glTF） |
+| 前端 | Vue 3 + TypeScript + Vite + Pinia + Vue Router（暖米色 `#f4f2ed` + 铜色 `#b5893f`） |
+| 后端 | Spring Boot 3.5（Java 21）+ Spring Data JPA + Spring Security + Flyway |
+| 认证 | 手写 JWT（jjwt）+ Redis refresh rotation + 邮箱验证码 |
+| 知识库 | MinIO（分片直传 / `composeObject`）+ Tika/POI 解析 + 视觉模型 OCR + DashScope embedding |
+| 检索 | Elasticsearch 8.15：`dense_vector` kNN + BM25 + 原生 RRF retriever（低版本自动回退） |
+| 智能体 | 手写 tool-call 循环（OpenAI 兼容协议），不引 Spring AI / LangChain4j |
+| 部署 | 单台 2 核 4 GB ECS + Docker Compose + Nginx（HTTPS） |
 
-**前端不发 HTTP。** 所有后端调用都走外壳的一条 Tauri 命令（`api_request`），
-它只允许 GET / POST。这样 WebView 的 CSP 可以收得很紧（`connect-src 'self'`），
-而网络访问只发生在 Rust 与 Java 两层。
+**为什么 Agent / RAG 不引框架**：智能体工具会直接写库且要求可撤销，框架的记忆/工具抽象不认识
+`change_log`；检索的权限过滤（`user_id = 我 OR visibility = PUBLIC`）也要和查询在同一步完成。
+代价是 tool-call 循环、RRF 回退、ES 请求体都得自己写——换来的是每一层行为都能被测试钉住。
 
-**后端是同一台机器上的子进程**，端口每次随机，启动后由外壳探测健康检查。
-`api_request` 是**异步命令**——阻塞式 socket 读写必须待在阻塞线程池里，否则等一次
-模型调用就会把窗口的消息循环堵住（Windows 上表现为「未响应」）。
+**为什么 embedding 模型不能随便换**：`text-embedding-v3` 是 1024 维；换模型意味着维度变化、全部文档重洗
+（ES mapping 与 `embedding_model` 字段就是为将来迁移留的）。
+
+---
+
+## 本地开发
+
+需要 **JDK 21+**、Maven 3.9+、Node 20+、pnpm。后端测试用 SQLite（不需要起数据库）。
+
+```powershell
+# 后端：跑测试（全量约 2 分钟）
+powershell -File scripts/mvn-locked.ps1 clean test
+
+# 后端：只编译打包
+cd backend
+mvn -B -q -DskipTests package
+
+# 前端
+cd frontend
+$env:Path = 'E:\npm-global;' + $env:Path    # 本机 pnpm 的安装位置
+pnpm install
+pnpm test
+pnpm dev                                    # 只起 Vite（/api 代理需自己配，或构建 dist 走 Nginx）
+```
+
+多 agent 并行开发时用 `scripts/mvn-locked.ps1` 代替直接 `mvn`：后端测试共用 `backend/target/data/*.db`，
+两个 Maven 同时跑会互相踩。脚本用 `.mvn-lock` 目录做互斥（已在 `.gitignore`）。
+
+### 本地联调（MySQL / Redis / ES / MinIO）
+
+`docker-compose.dev.yml` 起一套**端口偏移过的**开发栈（避开同机 PaiSmart 的 3306/6379/9200/9092/9000）：
+
+| 组件 | 本栈端口 |
+|---|---|
+| MySQL | 3308 |
+| Redis | 6380 |
+| Elasticsearch | 9201（8.10.4 + 从 PaiSmart 复制的 IK 插件） |
+| MinIO | 9100 / 控制台 9101 |
+| Kafka | 9094（默认不启也没关系，文档处理走 `@Async`） |
+
+起停命令、`application-local.yml` 示例与内存注意事项见
+[`docs/本地开发环境.md`](docs/本地开发环境.md)。知识库需要填 `DASHSCOPE_API_KEY`（embedding + OCR）；
+不填时检索会降级为纯 BM25、图片文档会标 `FAILED` 并说明原因。
+
+> dev ES 是 8.10.4（`retriever` 是 8.14 才引入的）：第一次检索会收到 400，日志打一条 WARN 后
+> **粘性回退**到 BM25 + kNN + 应用侧 RRF；生产 8.15 走原生 RRF。
+
+### 测试
+
+```
+后端   579 通过 / 9 跳过    powershell -File scripts/mvn-locked.ps1 clean test
+前端   397 通过             cd frontend; pnpm test
+       类型检查             cd frontend; pnpm exec vue-tsc --noEmit
+```
+
+跳过的 9 条是 8 个需要真实 Redis 的 refresh rotation 测试 + 1 条原有跳过。
+知识库相关 120 条后端测试 + 54 条前端测试覆盖：分块/解析/OCR/embedding/ES 请求形状/原生 RRF 与回退/
+上传全链路（假外部服务）/双用户隔离/删除与失败重试/前端分片直传与轮询。
 
 ---
 
 ## 目录
 
 ```
-backend/    Spring Boot：领域服务、Flyway 迁移、智能体工具
-frontend/    Vue 应用 + src-tauri（Rust 外壳）
-docs/       设计文档、原型、决策记录（含 3D 模型的许可决定）
-scripts/    发版（release.ps1 / prepare-release.py）、推送（push.ps1）、3D 导出
-keys/       更新签名**公钥**（私钥已 gitignore）
-scratch/    早期探索的中间产物，不属于产品代码
+backend/    Spring Boot：领域服务、Flyway 迁移、知识库流水线、智能体工具
+frontend/   Vue 3 应用（Vite）
+deploy/     Dockerfile、nginx.conf、备份脚本
+docs/       需求分析、接口文档、部署手册、交接报告
+scripts/    构建/发布/部署脚本、mvn-locked.ps1
 ```
 
 ---
 
-## 开发
+## 部署
 
-需要 JDK 21+、Node 20+、Rust、pnpm。
+目标是一台阿里云 2 核 4 GB ECS + 一套 `docker-compose.yml`（Nginx / app / MySQL / Redis / ES / MinIO；
+Kafka 收进 `--profile mq` 默认不启）。步骤、内存核算、Swap、HTTPS、备份与故障对照表见
+[`docs/部署到阿里云.md`](docs/部署到阿里云.md)。
 
-```powershell
-# 后端
-cd backend
-mvn -B -q -DskipTests package && java -jar target/change-backend-*.jar
-
-# 前端（另开一个终端）
-cd frontend
-pnpm install
-pnpm dev            # 只跑 Web 部分
-pnpm tauri dev      # 连同外壳一起跑
-```
-
-### 测试
-
-```
-后端   441 通过 / 1 跳过   mvn -B test
-前端   386 通过            pnpm test
-外壳   101 + 4             cargo test
-```
-
----
-
-## 发版
-
-一条命令做构建与签名：
-
-```powershell
-.\scripts\release.ps1 -Version 0.3.0 -Notes "这次改了什么"
-```
-
-它会把版本号写进 `package.json` 与 `tauri.conf.json`（两处必须一致）、构建后端、
-签名打包，产出两个目录：
-
-```
-artifacts/release/oss/      exe + sig + latest.json（url -> OSS）
-artifacts/release/github/   exe + sig + latest.json（url -> GitHub）
-```
-
-然后把对应目录的文件分别传到 OSS 与 GitHub release。完整流程、失败对照表与踩过的坑
-见 [`docs/发布与自动更新.md`](docs/发布与自动更新.md)。
-
-推代码：`.\scripts\push.ps1`（带网络重试；`push` 失败不会丢提交）。
+**当前部署手册还缺第 6 节列的 MySQL 运行时那一步**（先在 P6 补齐再上线）。
+桌面安装包与自动更新属于 `desktop` 分支，相关内容已从本 README 移除。
 
 ---
 
@@ -137,15 +152,16 @@ artifacts/release/github/   exe + sig + latest.json（url -> GitHub）
 | 3D 皮肤 | [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/) | **CC BY 4.0** |
 | 2D 人体图 SVG | 见 `docs/` 里的署名记录 | 见该记录 |
 
-**3D 资产是 CC BY-SA 4.0**：模型本体（以及我们对它的修改）继续按 CC BY-SA 分发，
-应用代码不受影响。署名见应用内的「关于与致谢」页。
-决策过程记录在 [`docs/2026-10-21-3D模型来源与许可.md`](docs/2026-10-21-3D模型来源与许可.md)。
+**3D 资产是 CC BY-SA 4.0**：模型本体（以及我们对它的修改）继续按 CC BY-SA 分发，应用代码不受影响。
+署名见应用内的「关于与致谢」页。决策过程记录在
+[`docs/2026-10-21-3D模型来源与许可.md`](docs/2026-10-21-3D模型来源与许可.md)。
 
 ---
 
 ## 它不做什么
 
-- 不做账号体系、不做云同步。数据只在本机，备份是导出一个 `.db` 文件。
-- 不提供训练建议。界面上的「本周容量参考区间」只是**提醒的比较基准**，
-  不是医学建议，也不是处方。
-- 不支持多用户。一个人一个数据目录。
+- 不做训练建议。界面上的「本周容量参考区间」只是**提醒的比较基准**，不是医学建议，也不是处方。
+- 不做多租户组织架构（团队 / 空间 / 层级权限）：只有「一个人一个账号 + 公共内容」。
+- 不做社交 / 排行榜 / 付费会员。
+- 不做知识库协作编辑：个人库只有本人能读写；公共库由管理员维护。
+- 不做医疗级的隐私承诺：管理员**看不到**别人的私有库，但部署者仍拥有服务器与数据库。

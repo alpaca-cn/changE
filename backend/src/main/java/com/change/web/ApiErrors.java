@@ -76,4 +76,57 @@ public class ApiErrors {
         String message = e.getMessage() == null ? "调用模型失败" : e.getMessage();
         return Map.of("error", message);
     }
+
+    // ── 知识库（P3 / P4）────────────────────────────────────────────
+
+    /**
+     * 知识库「不存在或不可见」。**越权与不存在都是 404**：403 会泄漏「这个 id 存在」，
+     * 可以被拿来枚举别人的库/文档。
+     */
+    @ExceptionHandler(com.change.kb.KbNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public Map<String, Object> kbNotFound(com.change.kb.KbNotFoundException e) {
+        return Map.of("error", e.getMessage() == null ? "知识库资源不存在" : e.getMessage());
+    }
+
+    /** 身份不够（非管理员建公共库 / 往公共库上传）。 */
+    @ExceptionHandler(com.change.kb.KbForbiddenException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public Map<String, Object> kbForbidden(com.change.kb.KbForbiddenException e) {
+        return Map.of("error", e.getMessage() == null ? "没有权限执行这个操作" : e.getMessage());
+    }
+
+    /**
+     * 外部依赖不可用（对象存储 / Elasticsearch / 向量服务）。
+     *
+     * <p>统一 503 而不是 500：这是「稍后重试可能就好了」，不是代码 bug。前端看到 503
+     * 应当提示稍后再试，而不是让用户以为操作永远失败。原因原样带上（已经压成短句，
+     * 不含签名 URL 与密钥）。
+     */
+    @ExceptionHandler({
+            com.change.kb.storage.StorageException.class,
+            com.change.rag.SearchException.class,
+            com.change.rag.EmbeddingException.class,
+    })
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public Map<String, Object> dependencyUnavailable(RuntimeException e) {
+        String message = e.getMessage() == null ? "依赖服务暂时不可用" : e.getMessage();
+        return Map.of("error", message);
+    }
+
+    /** 缺查询参数（如 `/api/kb/search` 没带 q）：给同一种 `{error}` 形状，而不是默认的英文错误页。 */
+    @ExceptionHandler(org.springframework.web.bind.MissingServletRequestParameterException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, Object> missingParameter(
+            org.springframework.web.bind.MissingServletRequestParameterException e) {
+        return Map.of("error", "缺少参数 " + e.getParameterName());
+    }
+
+    /** 请求体不是合法 JSON / 读不出来。 */
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, Object> unreadableBody(
+            org.springframework.http.converter.HttpMessageNotReadableException e) {
+        return Map.of("error", "请求体不是合法的 JSON");
+    }
 }

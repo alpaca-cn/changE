@@ -257,7 +257,7 @@ const DEFAULT_TIMEOUT_MS = 10_000
  *   （2026-10-25 的「识别不了图片」就是这么来的）。
  */
 export async function callApi(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   path: string,
   body?: unknown,
   timeoutMs?: number,

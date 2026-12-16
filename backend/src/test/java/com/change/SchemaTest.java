@@ -2,6 +2,8 @@ package com.change;
 
 import com.change.calc.VolumeCalculator;
 import com.change.domain.WorkoutSet;
+import com.change.domain.KbDocument;
+import com.change.domain.KbLibrary;
 import com.change.service.ChangeLogService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -58,11 +60,13 @@ class SchemaTest {
             "muscle_group", "exercise_muscle",
             "food", "food_portion", "meal", "meal_item",
             "photo", "body_metric", "chat_session", "chat_message", "change_log",
-            "app_user"
+            "app_user",
+            // V15：知识库
+            "kb_library", "kb_document"
     );
 
     @Test
-    void all_fifteen_tables_exist() {
+    void all_eighteen_tables_exist() {
         // sqlite_% 排除的是 SQLite 自己维护的表（AUTOINCREMENT 会建 sqlite_sequence、
         // ANALYZE 会建 sqlite_stat1）；flyway_schema_history 是迁移框架的历史表，
         // 不属于业务模型。
@@ -122,7 +126,7 @@ class SchemaTest {
      * 一份已发布的迁移）。
      */
     @Test
-    void column_snapshot_is_exact_for_all_fifteen_tables() {
+    void column_snapshot_is_exact_for_all_eighteen_tables() {
         Map<String, List<String>> expectedColumns = new LinkedHashMap<>();
         expectedColumns.put("muscle_group", List.of(
                 "id", "name_zh", "name_en", "body_part", "region_ids",
@@ -175,8 +179,17 @@ class SchemaTest {
         // 双侧收口：EXPECTED 与这里的键集合必须一致，少写一张表也会红。
         // V13：账号表
         expectedColumns.put("app_user", List.of("id", "email", "password_hash", "nickname", "role", "enabled", "created_at"));
+        // V15：知识库。kb_document 的列顺序就是 V15 里的声明顺序：
+        // upload_id 在 file_name 之前（init 时先生成会话标识），part_count（分片数）
+        // 与 chunk_count（文本块数）是两回事，刻意分开记。
+        expectedColumns.put("kb_library", List.of(
+                "id", "user_id", "name", "visibility", "description", "created_at"));
+        expectedColumns.put("kb_document", List.of(
+                "id", "library_id", "user_id", "upload_id", "file_name", "file_size",
+                "content_type", "object_key", "status", "part_count", "chunk_count",
+                "error", "created_at"));
         assertThat(expectedColumns.keySet())
-                .as("列快照必须覆盖全部十五张表")
+                .as("列快照必须覆盖全部十八张表")
                 .containsExactlyInAnyOrderElementsOf(EXPECTED);
 
         expectedColumns.forEach((table, columns) ->
@@ -190,7 +203,7 @@ class SchemaTest {
      * `muscle_group.name_zh` 或 `food.kcal_per100` 的 NOT NULL 之后，列清单纹丝不动。
      */
     @Test
-    void not_null_snapshot_is_exact_for_all_fifteen_tables() {
+    void not_null_snapshot_is_exact_for_all_eighteen_tables() {
         Map<String, List<String>> expectedNotNull = new LinkedHashMap<>();
         expectedNotNull.put("muscle_group", List.of("name_zh", "name_en", "body_part"));
         expectedNotNull.put("exercise", List.of("name_en", "is_compound", "default_unit", "archived"));
@@ -218,9 +231,14 @@ class SchemaTest {
         // V13：account 表的非空列。nickname 可空（注册时允许不填）。
         expectedNotNull.put("app_user", List.of(
                 "email", "password_hash", "role", "enabled", "created_at"));
+        // V15：知识库。description / error 可空（没写描述、没失败）；error 只在 FAILED 时有值。
+        expectedNotNull.put("kb_library", List.of("name", "visibility", "created_at"));
+        expectedNotNull.put("kb_document", List.of(
+                "library_id", "user_id", "upload_id", "file_name", "file_size",
+                "object_key", "status", "part_count", "chunk_count", "created_at"));
 
         assertThat(expectedNotNull.keySet())
-                .as("NOT NULL 快照必须覆盖全部十五张表")
+                .as("NOT NULL 快照必须覆盖全部十八张表")
                 .containsExactlyInAnyOrderElementsOf(EXPECTED);
 
         expectedNotNull.forEach((table, columns) ->
@@ -283,6 +301,12 @@ class SchemaTest {
         expected.put("ix_chat_message_session", "NOT UNIQUE");
         expected.put("ix_change_log_target", "NOT UNIQUE");
         expected.put("ix_change_log_time", "NOT UNIQUE");
+        // V15：知识库的四个索引。ux_kb_document_upload 是 complete 按 upload_id
+        // 找回文档的唯一依据；去掉它就会出现「同一次上传建出两篇文档」。
+        expected.put("ix_kb_library_user", "NOT UNIQUE");
+        expected.put("ix_kb_document_library", "NOT UNIQUE");
+        expected.put("ix_kb_document_user", "NOT UNIQUE");
+        expected.put("ux_kb_document_upload", "UNIQUE");
 
         assertThat(businessIndexes())
                 .as("业务索引清单（名字 + 唯一性 + 是否部分索引，多一个少一个都要红）")
@@ -428,6 +452,26 @@ class SchemaTest {
                 collapseWhitespace("ON change_log(target_table, target_id)"));
         assertThat(indexDdl("ix_change_log_time")).contains(
                 collapseWhitespace("ON change_log(changed_at)"));
+
+        // ── V15：知识库 ──────────────────────────────────────────────
+        // 枚举 CHECK：两个字段的值集各有 Java 常量，下面 java_whitelist_matches_the_ddl
+        // 会逐项比对；这里先钉住 DDL 原文。
+        assertThat(ddlOf("kb_library")).contains(
+                collapseWhitespace("CHECK (visibility IN ('PUBLIC','PRIVATE'))"));
+        assertThat(ddlOf("kb_document")).contains(collapseWhitespace(
+                "CHECK (status IN ('UPLOADING','PROCESSING','READY','FAILED'))"));
+        // 删库连带删文档：否则库没了文档还在，列表里永远删不掉的孤儿。
+        // 尾随逗号防止基础外键形式蒙混通过（同上面几条）。
+        assertThat(ddlOf("kb_document")).contains(collapseWhitespace(
+                "library_id   INTEGER NOT NULL REFERENCES kb_library(id) ON DELETE CASCADE,"));
+        // 两个计数列必须 NOT NULL DEFAULT 0：上传完还没解析时 chunk_count 是 0，
+        // 若可空，前端会拿到 null 去算「块数」。
+        assertThat(ddlOf("kb_document")).contains(
+                collapseWhitespace("part_count   INTEGER NOT NULL DEFAULT 0"));
+        assertThat(ddlOf("kb_document")).contains(
+                collapseWhitespace("chunk_count  INTEGER NOT NULL DEFAULT 0"));
+        assertThat(indexDdl("ux_kb_document_upload"))
+                .contains(collapseWhitespace("ON kb_document(upload_id)"));
     }
 
     /**
@@ -495,7 +539,11 @@ class SchemaTest {
                 Arguments.of("workout_set", "set_type", WorkoutSet.VALID_SET_TYPES),
                 // 'import' 是 V6 新加的值：只改 Java 侧（或只改 DDL 侧）都会让这条变红，
                 // 而这正是「两处都要改，缺一不可」的机械收口。
-                Arguments.of("change_log", "origin", ChangeLogService.ALLOWED_ORIGINS));
+                Arguments.of("change_log", "origin", ChangeLogService.ALLOWED_ORIGINS),
+                // V15：知识库的两个枚举。注意这里的正则只取「列名 IN (...)」那一段，
+                // 所以 kb_library.visibility 不会被 kb_document.status 的同名模式干扰。
+                Arguments.of("kb_library", "visibility", KbLibrary.VISIBILITIES),
+                Arguments.of("kb_document", "status", KbDocument.STATUSES));
     }
 
     // ------------------------------------------------------------------

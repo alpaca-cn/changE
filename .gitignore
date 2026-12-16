@@ -105,3 +105,6 @@ deploy/backup/*.sql.gz
 # Maven 本地仓库误建到仓库里（-Dmaven.repo.local 路径转义丢冒号）
 backend/E*mvn-repo/
 backend/*mvn-repo/
+
+# Maven 跨 agent 互斥锁（scripts/mvn-locked.ps1）
+.mvn-lock/

@@ -10,6 +10,7 @@ import BodyMapView from '../views/BodyMapView.vue'
 import ProgressView from '../views/ProgressView.vue'
 import BodyDataView from '../views/BodyDataView.vue'
 import AgentView from '../views/AgentView.vue'
+import KnowledgeView from '../views/KnowledgeView.vue'
 import SettingsView from '../views/SettingsView.vue'
 import AboutView from '../views/AboutView.vue'
 import AuthView from '../views/AuthView.vue'
@@ -26,6 +27,7 @@ const componentByPath: Record<string, Component> = {
   '/progress': ProgressView,
   '/body': BodyDataView,
   '/agent': AgentView,
+  '/kb': KnowledgeView,
   '/settings': SettingsView,
   '/about': AboutView,
 }

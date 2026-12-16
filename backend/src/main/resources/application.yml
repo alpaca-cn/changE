@@ -55,8 +55,11 @@ spring:
     banner-mode: off
 
 server:
-  address: 127.0.0.1                # 无鉴权的后端只许本机访问；Tauri 壳也走 127.0.0.1
-  port: 0                           # 由系统分配；实际端口由 PortReporter 上报（后续任务）
+  # 本地/桌面形态默认只绑本机、端口由系统分配（PortReporter 上报实际端口）。
+  # 容器里必须显式给 SERVER_ADDRESS=0.0.0.0、SERVER_PORT=8080，否则 Nginx 连不上
+  # （见 docker-compose.yml 的 app.environment）。
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:0}
 
 change:
 
@@ -77,3 +80,53 @@ change:
     # 开着的话每位朋友的首次启动都要为一次连不上的探测白等约 0.5 秒（实测值）。
     # 想用自己的 Redis：设 change.redis.enabled=true，并改 spring.data.redis.host。
     enabled: ${CHANGE_REDIS_ENABLED:false}
+
+  # ── 知识库（P3 / P4）────────────────────────────────────────────
+
+  # 对象存储。compose 生产用 minio:9000（容器网络）；本地开发用 127.0.0.1:9100（端口映射）。
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://127.0.0.1:9000}
+    access-key: ${MINIO_ACCESS_KEY:changeadmin}
+    secret-key: ${MINIO_SECRET_KEY:changeadmin123}
+    bucket: ${MINIO_BUCKET:change-kb}
+    # 浏览器能访问到的地址（签名绑定 Host）。留空 = 与 endpoint 相同（本地直连端口）。
+    # 生产填 https://你的域名 或 http://121.40.103.221；Nginx 把 /{bucket}/ 反代给 MinIO。
+    public-endpoint: ${MINIO_PUBLIC_ENDPOINT:}
+    # 单机 MinIO 默认 us-east-1。显式指定可省掉每次预签名前的一次 ?location 查询。
+    region: ${MINIO_REGION:us-east-1}
+
+  kb:
+    # 单个文件上限（越大越吃内存：解析时整个文件读进堆）。
+    max-file-size-mb: ${KB_MAX_FILE_SIZE_MB:20}
+    # 分片大小边界；前端默认 1 MB 一片。
+    chunk-size-min: 262144            # 256 KB
+    chunk-size-max: 5242880           # 5 MB
+    default-chunk-size: 1048576       # 1 MB
+    max-parts: 100
+    presign-expiry-minutes: 15
+    chunk:
+      # 混合分块：单块上限 512 token（估算），超长滑窗重叠 64 token。
+      max-tokens: 512
+      overlap-tokens: 64
+
+  rag:
+    embedding:
+      # DashScope OpenAI 兼容端点。换模型 = 全部文档重新向量化，维度必须与 ES mapping 一致。
+      base-url: ${DASHSCOPE_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      api-key: ${DASHSCOPE_API_KEY:}
+      model: ${EMBEDDING_MODEL:text-embedding-v3}
+      dimensions: 1024
+      timeout-seconds: 30
+    ocr:
+      # 图片 OCR 走视觉模型（qwen-vl-ocr）。没有 Tesseract 原生依赖，镜像更小。
+      base-url: ${OCR_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      api-key: ${OCR_API_KEY:${DASHSCOPE_API_KEY:}}
+      model: ${OCR_MODEL:qwen-vl-ocr}
+      timeout-seconds: 60
+    es:
+      # Elasticsearch 8.15：BM25 + kNN + 原生 RRF。dev 若是 8.10（无 retriever），
+      # EsSearchIndex 会自动回退到应用侧 RRF。
+      uri: ${ES_URI:http://127.0.0.1:9200}
+      index: knowledge_chunks
+      analyzer: ${ES_ANALYZER:ik_max_word}
+      timeout-seconds: 15

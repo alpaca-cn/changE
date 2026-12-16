@@ -17,8 +17,14 @@
   <name>changE backend</name>
 
   <properties>
-    <java.version>25</java.version>
+    <!-- Java 21（LTS）而不是本地 JDK 25：生产镜像是 eclipse-temurin:21（见 deploy/Dockerfile），
+         编译目标必须与运行 JDK 一致，否则 Docker 构建阶段直接报「release version 25 not supported」。
+         代码只用到了 21 以内就有的特性（records / text blocks / switch 模式）。
+         本地用 JDK 25 编译到 21 字节码没问题（javac 的 release 21 目标）。 -->
+    <java.version>21</java.version>
     <langchain4j.version>1.22.0</langchain4j.version>
+    <tika.version>2.9.1</tika.version>
+    <minio.version>8.5.12</minio.version>
   </properties>
 
   <dependencies>
@@ -99,6 +105,41 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
+    </dependency>
+
+    <!-- ── 知识库（P3 / P4）────────────────────────────────────────── -->
+
+    <!-- 文件解析（Tika）：只引需要的三种格式，不引整套 100+ 格式的 standard-package。
+         本机 mvn-repo 里已有 2.9.1，离线可构建。
+         PDF 由 PDFBox 抽取、Word 由 POI 抽取（tika-parser-microsoft-module 传递引入）；
+         纯文本/UTF-8 由 text-module 处理。 -->
+    <dependency>
+      <groupId>org.apache.tika</groupId>
+      <artifactId>tika-core</artifactId>
+      <version>${tika.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.tika</groupId>
+      <artifactId>tika-parser-pdf-module</artifactId>
+      <version>${tika.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.tika</groupId>
+      <artifactId>tika-parser-microsoft-module</artifactId>
+      <version>${tika.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.tika</groupId>
+      <artifactId>tika-parser-text-module</artifactId>
+      <version>${tika.version}</version>
+    </dependency>
+
+    <!-- 对象存储：预签名 PUT（浏览器直传分片）+ composeObject（服务端合并）。
+         不手写 SigV4 —— 签名错一个字节就是 403，而排错时根本看不出是哪一步错了。 -->
+    <dependency>
+      <groupId>io.minio</groupId>
+      <artifactId>minio</artifactId>
+      <version>${minio.version}</version>
     </dependency>
   </dependencies>
 

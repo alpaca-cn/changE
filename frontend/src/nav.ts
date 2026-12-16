@@ -5,12 +5,12 @@
  * 「设置」与「关于与致谢」收进底部「我的」分组，用分隔线与功能区隔开——
  * 系统级入口不该和日常功能混在一起。
  *
- * 这里刻意用数据而不是手写 9 个 <RouterLink>：分组、顺序、是否钉底、
+ * 这里刻意用数据而不是手写 10 个 <RouterLink>：分组、顺序、是否钉底、
  * 编号、英文副名全部在一处，改布局不用翻模板。
  *
  * **2026-10-21 换过视觉语言**：从「单字图标 + 中文」改成「编号 + 中文 + 小字母英文」。
  * 参考项目 LZheng0411/Lzheng-fitness 的导航是 01..06 + 中文 + 8px 全大写英文，
- * 编号比单字图标更安静，也更容易一眼定位。编号是**跨分组连续**的（01..09），
+ * 编号比单字图标更安静，也更容易一眼定位。编号是**跨分组连续**的（01..10），
  * 不是每组从 01 重开——那样会出现两个 01，反而更难指代。
  */
 
@@ -19,7 +19,7 @@ export interface NavItem {
   label: string
   /** 路由名，供 router.push({ name }) 用。 */
   name: string
-  /** 跨分组连续的两位编号（01..09），显示在导航最左侧。 */
+  /** 跨分组连续的两位编号（01..10），显示在导航最左侧。 */
   no: string
   /** 英文副名，8px 全大写字距 .16em 显示在中文下面。 */
   labelEn: string
@@ -60,14 +60,17 @@ export const NAV_GROUPS: NavGroup[] = [
     pinnedBottom: false,
     items: [
       { path: '/agent', label: '智能体对话', name: 'agent', no: '07', labelEn: 'Agent' },
+      // 2026-12-16 多用户 Web 版新增：知识库（上传文档 → 检索增强）。
+      // 与智能体同属「助手」组：它既是独立页面，也是智能体检索增强的数据来源。
+      { path: '/kb', label: '知识库', name: 'knowledge', no: '08', labelEn: 'Knowledge' },
     ],
   },
   {
     label: '我的',
     pinnedBottom: true,
     items: [
-      { path: '/settings', label: '设置',       name: 'settings', no: '08', labelEn: 'Settings' },
-      { path: '/about',    label: '关于与致谢', name: 'about',    no: '09', labelEn: 'About' },
+      { path: '/settings', label: '设置',       name: 'settings', no: '09', labelEn: 'Settings' },
+      { path: '/about',    label: '关于与致谢', name: 'about',    no: '10', labelEn: 'About' },
     ],
   },
 ]

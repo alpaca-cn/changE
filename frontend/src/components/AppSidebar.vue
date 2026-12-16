@@ -90,7 +90,7 @@ const bottom = NAV_GROUPS.filter((g) => g.pinnedBottom)
 
 .nav-group { padding: 10px 0 0; }
 
-/* 分组标题保留（9 个入口不分组会更难扫），但压成 8px 全大写：
+/* 分组标题保留（10 个入口不分组会更难扫），但压成 8px 全大写：
    它只是分区标记，不该和入口抢注意力。 */
 .group-label {
   margin: 0 0 6px 8px;

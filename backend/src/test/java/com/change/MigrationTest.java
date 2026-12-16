@@ -176,7 +176,10 @@ class MigrationTest {
                         // V13（账号表 app_user）
                         "13:392815137",
                         // V14（多用户：8 张表加 user_id）
-                        "14:82312049");
+                        "14:82312049",
+                        // V15（知识库：kb_library + kb_document）。如约变红后从实跑库里读出并钉死：
+                        // 新迁移一旦发布就与 V1–V14 一样进入字节冻结，后续改动只能新加 V16。
+                        "15:-1837932245");
     }
 
     private String readMigration(String fileName) {

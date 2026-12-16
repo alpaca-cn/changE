@@ -23,7 +23,9 @@ FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
 # tzdata：容器默认是 UTC，日志与「今天」的边界会错 8 小时
-RUN apk add --no-cache tzdata curl \
+# fontconfig + ttf-dejavu：PDFBox/Tika 解析 PDF 时需要字体度量；alpine 默认没有字体，
+# 缺字体时带未嵌入字体的 PDF 可能抽不出文字或抛 FontBox 异常（+约 15 MB，值得）。
+RUN apk add --no-cache tzdata curl fontconfig ttf-dejavu \
     && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
     && echo "Asia/Shanghai" > /etc/timezone
 
@@ -32,7 +34,7 @@ COPY --from=build /src/app.jar app.jar
 # 4C8G 的机器上：应用堆 1.2G，给 ES 留出 2.5G
 # 堆 1.1G：容器上限 1280M，留 180M 给元空间、线程栈与直接内存。
 # 写成跟上限一样大会被 OOMKilled，而不是抛 OutOfMemoryError —— 后者才有堆转储可查。
-ENV JAVA_OPTS="-Xms512m -Xmx1126m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/app/logs"
+ENV JAVA_OPTS="-Xms512m -Xmx1126m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/app/logs -Djava.awt.headless=true"
 
 EXPOSE 8080
 
