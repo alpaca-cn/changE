@@ -196,9 +196,13 @@ public class AgentService {
      * @throws IllegalStateException 没有可退的改动
      */
     public String undoLast() {
+        // 只找**当前用户**的智能体改动。V14 给 change_log 加了 user_id 但没有回填写路径，
+        // 这里的过滤此前是全局的：用户 B 点「撤销」会退掉用户 A 的智能体改动。
+        long userId = com.change.security.CurrentUser.requireId();
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id, target_table, target_id FROM change_log "
-                        + "WHERE origin = ? AND undone = 0 ORDER BY id DESC LIMIT 1", AgentTools.AGENT);
+                        + "WHERE origin = ? AND undone = 0 AND user_id = ? ORDER BY id DESC LIMIT 1",
+                AgentTools.AGENT, userId);
         if (rows.isEmpty()) {
             throw new IllegalStateException("没有可回退的智能体改动");
         }
@@ -211,15 +215,23 @@ public class AgentService {
 
     // ── 会话持久化 ────────────────────────────────────────────
 
-    /** 目前只有一个会话：最近创建的那个，没有就建一个。 */
+    /**
+     * 当前用户的会话：最近创建的那个，没有就建一个。
+     *
+     * <p><b>会话必须按用户隔离。</b>此前这里是全局 `ORDER BY id DESC LIMIT 1`：
+     * 多用户上线后，B 打开对话页会看到 A 的聊天记录，B 发的消息还会追加进 A 的会话里。
+     * V14 已经给 chat_session / chat_message 加了 user_id，这里补上读写的过滤与归属。
+     */
     private long currentSession() {
+        long userId = com.change.security.CurrentUser.requireId();
         List<Long> ids = jdbc.queryForList(
-                "SELECT id FROM chat_session ORDER BY id DESC LIMIT 1", Long.class);
+                "SELECT id FROM chat_session WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                Long.class, userId);
         if (!ids.isEmpty()) {
             return ids.get(0);
         }
-        jdbc.update("INSERT INTO chat_session(title, created_at) VALUES (?, ?)",
-                "和训练助手聊天", LocalDateTime.now().format(TS));
+        jdbc.update("INSERT INTO chat_session(title, created_at, user_id) VALUES (?, ?, ?)",
+                "和训练助手聊天", LocalDateTime.now().format(TS), userId);
         return jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
     }
 
@@ -233,9 +245,10 @@ public class AgentService {
             }
         }
         jdbc.update(
-                "INSERT INTO chat_message(session_id, role, content, tool_calls, created_at) "
-                        + "VALUES (?, ?, ?, ?, ?)",
-                sessionId, role, content, calls, LocalDateTime.now().format(TS));
+                "INSERT INTO chat_message(session_id, role, content, tool_calls, created_at, user_id) "
+                        + "VALUES (?, ?, ?, ?, ?, ?)",
+                sessionId, role, content, calls, LocalDateTime.now().format(TS),
+                com.change.security.CurrentUser.requireId());
     }
 
     /** 读回最近的消息作为上下文。上限 20 条：聊得再久，模型也不需要全部。 */

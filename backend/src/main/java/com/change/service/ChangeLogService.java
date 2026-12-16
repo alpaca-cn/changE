@@ -166,12 +166,18 @@ public class ChangeLogService {
                 }
             }
         }
+        // V14 的 user_id：写日志时记下「这次改动是谁的」，undo 才能按用户收口。
+        //   - origin=import：动作库导入是全局字典操作，不属于任何用户 → NULL（公共数据）；
+        //   - 其余（user / agent）：取当前登录用户。没有登录态的场景（一些直接调本服务的
+        //     单元测试、启动期脚本）取到 null，保持可空——这些行不会被任何人的
+        //     agent undoLast 选中（undoLast 按 user_id = 我 过滤）。
+        Long userId = "import".equals(origin) ? null : com.change.security.CurrentUser.idOrNull();
         jdbc.update("INSERT INTO change_log(changed_at, origin, action, target_table, " +
-                    "target_id, before_json, after_json, chat_session_id, undone) " +
-                    "VALUES (?,?,?,?,?,?,?,?,0)",
+                    "target_id, before_json, after_json, chat_session_id, undone, user_id) " +
+                    "VALUES (?,?,?,?,?,?,?,?,0,?)",
                 LocalDateTime.now().format(ISO), origin, action, table, targetId,
                 before == null ? null : toJson(before), after == null ? null : toJson(after),
-                chatSessionId);
+                chatSessionId, userId);
         return jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
     }
 
@@ -189,12 +195,24 @@ public class ChangeLogService {
         // 用 queryForList 而不是 queryForMap：查不到时前者给一个空列表，
         // 后者抛 Spring 的 EmptyResultDataAccessException——对调用方是一句读不懂的话。
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT action, target_table, target_id, before_json, undone " +
+                "SELECT action, target_table, target_id, before_json, undone, user_id " +
                 "FROM change_log WHERE id = ?", logId);
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("找不到这条变更记录: " + logId);
         }
         Map<String, Object> row = rows.get(0);
+
+        // 越权核对：有归属的日志只有本人能撤。没有 user_id 的行（import 的全局字典操作、
+        // 旧数据、直接调本服务的单元测试）不在这条规则里。
+        //
+        // 为什么放在「按 id 回退」这一层而不是只靠 AgentService.undoLast 的 SQL 过滤：
+        // undo 是 public 方法，将来任何一个「撤销指定日志」的接口都会直接调它；把归属检查
+        // 留在调用方，等于赌每个调用方都记得加过滤。
+        Long owner = row.get("user_id") == null ? null : ((Number) row.get("user_id")).longValue();
+        if (owner != null && owner != com.change.security.CurrentUser.requireId()) {
+            // 与知识库一致：不告诉对方「这条存在但不是你的」
+            throw new IllegalArgumentException("找不到这条变更记录: " + logId);
+        }
 
         if (((Number) row.get("undone")).intValue() == 1) {
             throw new IllegalStateException("这条改动已经撤销过了: " + logId);

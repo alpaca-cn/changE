@@ -6,6 +6,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.file.Path;
@@ -145,6 +148,7 @@ class AgentServiceTest extends com.change.security.LoggedInTestBase {
     @Autowired com.change.service.ChangeLogService changeLog;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
+    @Autowired com.change.repo.AppUserRepo users;
 
     /** 按预设顺序吐回复的假模型，并记下每次被调用时看到的消息。 */
     static class FakeLlm implements LlmClient {
@@ -271,5 +275,73 @@ class AgentServiceTest extends com.change.security.LoggedInTestBase {
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM body_metric WHERE measured_on='2026-10-20'", Integer.class))
                 .isZero();
+    }
+
+    /**
+     * 多用户隔离：会话与「撤销」都必须按用户收口。
+     *
+     * <p>此前这两处是全局的：chat_session 取全库最新一条、undoLast 取全库最新一条 agent 改动。
+     * 后果是 B 打开对话页能看到 A 的聊天记录，B 点「撤销」会退掉 A 的智能体改动。
+     * V14 早就给 chat_session / chat_message / change_log 加了 user_id，这里补的是读写路径。
+     */
+    @Test
+    void 会话与撤销都按用户隔离(@TempDir Path dir) {
+        // alice（testUser）先聊一轮，并让智能体改一条身体数据（产生一条 origin=agent 的日志）
+        service(new FakeLlm().then(new LlmClient.Reply("alice 的回答", List.of())), dir)
+                .chat("alice 的问题");
+        tools.execute("record_body_metric",
+                "{\"date\":\"2026-10-21\",\"metricType\":\"weight\",\"value\":71.0,\"unit\":\"kg\"}");
+
+        // 切到 bob
+        com.change.domain.AppUser bob = new com.change.domain.AppUser();
+        bob.email = "bob-agent-" + System.nanoTime() + "@test.local";
+        bob.passwordHash = "$2a$10$notarealhashnotarealhashnotarealhashnotarealhashnotareal";
+        bob.role = com.change.domain.AppUser.ROLE_USER;
+        bob.enabled = true;
+        bob.createdAt = java.time.LocalDateTime.now();
+        bob = users.save(bob);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(
+                        bob, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        try {
+            AgentService bobSvc = service(
+                    new FakeLlm().then(new LlmClient.Reply("bob 的回答", List.of())), dir);
+            // 1) bob 看不到 alice 的会话；他第一次打开会建自己的空会话
+            assertThat(bobSvc.history()).isEmpty();
+
+            // 2) bob 聊的内容只进自己的会话
+            bobSvc.chat("bob 的问题");
+            assertThat(bobSvc.history())
+                    .extracting(m -> m.get("content"))
+                    .containsExactly("bob 的问题", "bob 的回答");
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM chat_session WHERE user_id = ?", Integer.class, bob.id))
+                    .isEqualTo(1);
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM chat_message WHERE user_id = ?", Integer.class, bob.id))
+                    .isEqualTo(2);
+
+            // 3) bob 的「撤销」不会退掉 alice 的智能体改动
+            assertThatThrownBy(bobSvc::undoLast)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("没有可回退");
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM body_metric WHERE measured_on='2026-10-21'", Integer.class))
+                    .as("alice 的记录必须还在")
+                    .isEqualTo(1);
+
+            // 4) 切回 alice：她自己的撤销仍然可用
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(
+                            testUser, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+            assertThat(service(new FakeLlm(), dir).undoLast()).contains("body_metric");
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM body_metric WHERE measured_on='2026-10-21'", Integer.class))
+                    .isZero();
+        } finally {
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(
+                            testUser, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        }
     }
 }
