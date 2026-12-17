@@ -144,8 +144,10 @@ public class KbUploadService {
                 ? defaultChunkBytes
                 : req.chunkSize();
         if (chunkSize < minChunkBytes || chunkSize > maxChunkBytes) {
+            // 下限是 MinIO composeObject 的硬约束（除最后一片外每片 ≥5 MiB），不是可调审美。
             throw new IllegalArgumentException("分片大小必须在 "
-                    + (minChunkBytes / 1024) + " KB 到 " + (maxChunkBytes / 1024 / 1024) + " MB 之间");
+                    + mb(minChunkBytes) + " MB 到 " + mb(maxChunkBytes) + " MB 之间"
+                    + "（小于 5 MiB 的分片无法被 MinIO 合并）");
         }
         long partsLong = (fileSize + chunkSize - 1) / chunkSize;
         if (partsLong > maxParts) {
@@ -153,6 +155,11 @@ public class KbUploadService {
                     + " 片；请调大 chunkSize 或换小一点的文件");
         }
         int parts = (int) partsLong;
+
+        // 签 URL 之前先确保桶存在：预签名不创建桶，桶不在时浏览器的分片 PUT 会 404
+        // NoSuchBucket（真机验证时踩到的第一个坑——compose 才首次建桶已经太晚）。
+        // 成功后会缓存，后续 init 不再打网络；MinIO 不可达则在此抛 StorageException → 503。
+        storage.ensureBucket();
 
         String uploadId = "u_" + randomHex(12);
         // 路径里只用 uploadId 与扩展名，**不含用户文件名**：文件名可能带空格/中文/../，
@@ -243,5 +250,10 @@ public class KbUploadService {
         byte[] buf = new byte[bytes];
         RANDOM.nextBytes(buf);
         return HexFormat.of().formatHex(buf);
+    }
+
+    /** 字节 → 整 MB（只用于报错文字；分片边界都是整 MB 配置）。 */
+    private static long mb(long bytes) {
+        return bytes / 1024 / 1024;
     }
 }

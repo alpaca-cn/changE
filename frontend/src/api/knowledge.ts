@@ -125,8 +125,13 @@ export const KB_MAX_FILE_BYTES = 20 * 1024 * 1024
 /** 允许的扩展名（小写、不带点）。 */
 export const KB_ALLOWED_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'pdf', 'docx', 'txt'] as const
 
-/** 分片大小：1 MiB（接口文档示例值）。20 MB 的文件最多 20 片。 */
-export const KB_CHUNK_SIZE = 1024 * 1024
+/**
+ * 分片大小：**5 MiB**。不是随便挑的数——MinIO 服务端 `composeObject` 要求除最后一片外
+ * 每个分片 **≥ 5 MiB**（S3 multipart 的规则），小于它的分片合并会直接失败：
+ * `size ... must be greater than 5242880`（2026-12-17 真机验证踩到）。
+ * 20 MB 的文件最多 4 片；≤5 MB 的文件只有 1 片（后端走 copyObject，不触发合并）。
+ */
+export const KB_CHUNK_SIZE = 5 * 1024 * 1024
 
 /** 分片并发上限。不是越大越快：3 条并发在慢网下已经能跑满带宽，也不会把浏览器连接池占死。 */
 export const KB_UPLOAD_CONCURRENCY = 3

@@ -98,10 +98,13 @@ change:
   kb:
     # 单个文件上限（越大越吃内存：解析时整个文件读进堆）。
     max-file-size-mb: ${KB_MAX_FILE_SIZE_MB:20}
-    # 分片大小边界；前端默认 1 MB 一片。
-    chunk-size-min: 262144            # 256 KB
-    chunk-size-max: 5242880           # 5 MB
-    default-chunk-size: 1048576       # 1 MB
+    # 分片大小：**下限 5 MiB 不是拍脑袋**——MinIO 的 composeObject 要求除最后一片外
+    # 每个源对象 ≥ 5 MiB（S3 multipart 规则），小于它会在合并时报
+    # `size ... must be greater than 5242880`。真机验证时 1 MB 分片正是这样失败的，
+    # 所以下限/默认值都钉在 5 MiB（20 MB 上限 → 最多 4 片；≤5 MB 的文件 1 片走 copyObject）。
+    chunk-size-min: 5242880           # 5 MiB
+    chunk-size-max: 10485760          # 10 MiB
+    default-chunk-size: 5242880       # 5 MiB
     max-parts: 100
     presign-expiry-minutes: 15
     chunk:

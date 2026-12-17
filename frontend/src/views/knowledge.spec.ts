@@ -657,11 +657,11 @@ describe('知识库页 · 上传', () => {
       ],
     ])
 
-    // 2.5 MB 的 txt → 1 MiB 分片 × 3（第 3 片 0.5 MB）
-    const file = new File([new Uint8Array(2 * 1024 * 1024 + 500_000)], '训练笔记.txt', {
+    // 12.5 MB 的 txt → 5 MiB 分片 × 3（5 + 5 + 2.5；MinIO compose 要求非末片 ≥5 MiB）
+    const file = new File([new Uint8Array(12 * 1024 * 1024 + 500_000)], '训练笔记.txt', {
       type: 'text/plain',
     })
-    expect(file.size).toBe(2_597_152)
+    expect(file.size).toBe(13_082_912)
     await pick(w, file)
 
     // init 已发出，3 个分片 PUT 都挂在路上
@@ -670,9 +670,9 @@ describe('知识库页 · 上传', () => {
     expect(jsonBody(initCall)).toEqual({
       libraryId: 1,
       fileName: '训练笔记.txt',
-      fileSize: 2_597_152,
+      fileSize: 13_082_912,
       contentType: 'text/plain',
-      chunkSize: 1024 * 1024,
+      chunkSize: 5 * 1024 * 1024,
     })
     const puts = reqs().filter((r) => r.method === 'PUT')
     expect(puts).toHaveLength(3)

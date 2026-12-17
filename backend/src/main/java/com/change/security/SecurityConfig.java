@@ -63,7 +63,11 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers("/api/auth/**").permitAll()
-                        .requestMatchers("/api/health", "/actuator/**").permitAll()
+                        // `/error` 必须放行：Spring 的异常会 forward 到 /error 再写响应体。
+                        // 不放行时 error dispatch 会再走一遍鉴权（无状态请求在这里已经没有
+                        // 认证态）→ 任何未处理异常都被改写成 **401 空正文**，把 500 的真实
+                        // 原因吞掉（2026-12-17 真机验证踩到：Redis 挂了，登录接口回 401）。
+                        .requestMatchers("/api/health", "/actuator/**", "/error").permitAll()
                         // 知识库检索的公共部分也要登录：检索结果按 user_id 过滤，
                         // 匿名请求拿不到任何有意义的东西
                         .anyRequest().authenticated())

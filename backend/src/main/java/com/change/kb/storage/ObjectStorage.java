@@ -20,6 +20,15 @@ import java.util.List;
 public interface ObjectStorage {
 
     /**
+     * 确认目标桶存在（不存在就创建）。**上传 init 在签 URL 之前必须调它**：
+     * 预签名 URL 本身不创建桶，桶不存在时浏览器 PUT 会收到 404 NoSuchBucket——
+     * 而 compose 才第一次 ensureBucket 就太晚了（分片还没传上去）。
+     *
+     * <p>实现应当幂等且缓存结果（成功后后续调用不再打网络）；失败抛 {@link StorageException}。
+     */
+    void ensureBucket();
+
+    /**
      * 给一个对象生成预签名 PUT URL（浏览器直传用）。URL 自带有效期，过期作废。
      *
      * @param objectKey 对象路径（不含 bucket）

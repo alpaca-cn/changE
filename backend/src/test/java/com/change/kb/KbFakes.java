@@ -47,15 +47,29 @@ public final class KbFakes {
         public final List<String> removedPrefixes = new CopyOnWriteArrayList<>();
         public final List<String> removedObjects = new CopyOnWriteArrayList<>();
         public final List<String> presignCalls = new CopyOnWriteArrayList<>();
+        /** 调用顺序记录（ensureBucket / presign:key / …），用来钉「先建桶再签 URL」。 */
+        public final List<String> calls = new CopyOnWriteArrayList<>();
 
+        public volatile RuntimeException ensureBucketFailure;
         public volatile RuntimeException presignFailure;
         public volatile RuntimeException composeFailure;
+        public volatile int ensureBucketCount;
+
+        @Override
+        public void ensureBucket() {
+            calls.add("ensureBucket");
+            if (ensureBucketFailure != null) {
+                throw ensureBucketFailure;
+            }
+            ensureBucketCount++;
+        }
 
         @Override
         public String presignedPutUrl(String objectKey, Duration expiry) {
             if (presignFailure != null) {
                 throw presignFailure;
             }
+            calls.add("presign:" + objectKey);
             presignCalls.add(objectKey);
             // 形状与真实 URL 一致：/{bucket}/{key}?X-Amz-Signature=...&X-Amz-Expires=...
             return "https://minio.test/change-kb/" + objectKey
@@ -119,8 +133,11 @@ public final class KbFakes {
             removedPrefixes.clear();
             removedObjects.clear();
             presignCalls.clear();
+            calls.clear();
+            ensureBucketFailure = null;
             presignFailure = null;
             composeFailure = null;
+            ensureBucketCount = 0;
         }
     }
 

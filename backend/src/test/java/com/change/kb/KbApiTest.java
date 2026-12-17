@@ -149,6 +149,10 @@ class KbApiTest extends LoggedInTestBase {
         // 32 字节一片：几十字节的文本就能覆盖多分片
         UploadSession up = initUpload(alice, libId, "训练笔记.txt", bytes.length, 32);
         assertThat(up.chunks).isGreaterThan(1);
+        // 真机踩到的第一个坑：预签名本身不创建桶，桶不存在时浏览器分片 PUT 会 404
+        // NoSuchBucket。init 必须「先 ensureBucket，再签 URL」——顺序也要钉住。
+        assertThat(storage.calls).first().isEqualTo("ensureBucket");
+        assertThat(storage.ensureBucketCount).isGreaterThanOrEqualTo(1);
         assertThat(up.urls).hasSize(up.chunks);
         for (int i = 0; i < up.chunks; i++) {
             assertThat(up.urls.get(i))
@@ -342,16 +346,26 @@ class KbApiTest extends LoggedInTestBase {
                 + ",\"fileName\":\"a.txt\",\"fileSize\":100,\"chunkSize\":16}")
                 .getResponse().getStatus()).isEqualTo(200);
 
-        // 签名失败（MinIO 不可达）：503，且不留下孤儿 UPLOADING 文档
+        // MinIO 不可达（ensureBucket 失败）：503，且不留下孤儿 UPLOADING 文档
         long before = read(doGet("/api/kb/libraries/" + privateId + "/documents", alice))
                 .get("total").asLong();
-        storage.presignFailure = new com.change.kb.storage.StorageException("连不上对象存储（测试）");
+        storage.ensureBucketFailure = new com.change.kb.storage.StorageException("连不上对象存储（测试）");
         MvcResult down = initRaw(alice, "{\"libraryId\":" + privateId
                 + ",\"fileName\":\"a.txt\",\"fileSize\":100,\"chunkSize\":16}");
         assertThat(down.getResponse().getStatus()).isEqualTo(503);
         assertThat(read(down).get("error").asText()).contains("对象存储");
         assertThat(read(doGet("/api/kb/libraries/" + privateId + "/documents", alice))
                 .get("total").asLong()).isEqualTo(before);
+        storage.ensureBucketFailure = null;
+
+        // 建桶成功但签 URL 失败：同样 503 且不落库
+        storage.presignFailure = new com.change.kb.storage.StorageException("生成上传地址失败（测试）");
+        MvcResult downSign = initRaw(alice, "{\"libraryId\":" + privateId
+                + ",\"fileName\":\"a.txt\",\"fileSize\":100,\"chunkSize\":16}");
+        assertThat(downSign.getResponse().getStatus()).isEqualTo(503);
+        assertThat(read(doGet("/api/kb/libraries/" + privateId + "/documents", alice))
+                .get("total").asLong()).isEqualTo(before);
+        storage.presignFailure = null;
 
         // complete 的参数校验
         assertThat(doPost("/api/kb/upload/complete", "{}", alice).getResponse().getStatus())

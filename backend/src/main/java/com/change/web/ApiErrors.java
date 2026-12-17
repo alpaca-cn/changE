@@ -129,4 +129,17 @@ public class ApiErrors {
             org.springframework.http.converter.HttpMessageNotReadableException e) {
         return Map.of("error", "请求体不是合法的 JSON");
     }
+
+    /**
+     * Redis 连不上（验证码、refresh token、登录失败计数都存在 Redis）。
+     *
+     * <p>真机验证时只看到登录接口回 401（错误页被鉴权拦住），完全看不出是 Redis 挂了。
+     * 这里明确给 503 + 一句人话：这是「稍后重试」而不是「你密码错了」。
+     */
+    @ExceptionHandler(org.springframework.data.redis.RedisConnectionFailureException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public Map<String, Object> redisUnavailable(
+            org.springframework.data.redis.RedisConnectionFailureException e) {
+        return Map.of("error", "登录/验证码服务暂时不可用（Redis 连接失败），请稍后重试");
+    }
 }

@@ -224,8 +224,14 @@ public class MinioObjectStorage implements ObjectStorage {
         }
     }
 
-    /** 懒加载：确认 bucket 存在，不存在则建。只在第一次真正访问对象存储时执行。 */
-    private void ensureBucket() {
+    /**
+     * 懒加载：确认 bucket 存在，不存在则建。只在第一次真正访问对象存储时执行。
+     *
+     * <p>公开给 {@code KbUploadService.init} 调（签分片 URL 之前必须确保桶在，见
+     * {@link ObjectStorage#ensureBucket()} 的说明）。compose/read 也会调它兜底。
+     */
+    @Override
+    public void ensureBucket() {
         if (bucketReady) {
             return;
         }

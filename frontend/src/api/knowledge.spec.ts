@@ -284,9 +284,9 @@ describe('分片上传：init 与 complete 的 JSON 部分', () => {
     const init = await initUpload({
       libraryId: 3,
       fileName: '体检报告.pdf',
-      fileSize: 1_500_000,
+      fileSize: 7_500_000,
       contentType: 'application/pdf',
-      chunkSize: 1_048_576,
+      chunkSize: 5_242_880,
     })
     expect(init.uploadId).toBe('u_1')
     expect(init.chunks).toBe(2)
@@ -297,9 +297,9 @@ describe('分片上传：init 与 complete 的 JSON 部分', () => {
     expect(jsonBody(call)).toEqual({
       libraryId: 3,
       fileName: '体检报告.pdf',
-      fileSize: 1_500_000,
+      fileSize: 7_500_000,
       contentType: 'application/pdf',
-      chunkSize: 1_048_576,
+      chunkSize: 5_242_880,
     })
   })
 
