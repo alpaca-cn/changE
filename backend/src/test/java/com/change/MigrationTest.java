@@ -179,7 +179,13 @@ class MigrationTest {
                         "14:82312049",
                         // V15（知识库：kb_library + kb_document）。如约变红后从实跑库里读出并钉死：
                         // 新迁移一旦发布就与 V1–V14 一样进入字节冻结，后续改动只能新加 V16。
-                        "15:-1837932245");
+                        "15:-1837932245",
+                        // V16（P5 流式对话：chat_message 加 references_json / elapsed_ms，
+                        // chat_session 加 updated_at）。如约变红后钉入。
+                        "16:-716859884",
+                        // V17（P5：chat_message 加 stopped，历史里仍能标「已停止」）。
+                        // 与 V16 分开而不是改 V16：本机/已跑过 V16 的开发库能平滑升上来。
+                        "17:1961849558");
     }
 
     private String readMigration(String fileName) {

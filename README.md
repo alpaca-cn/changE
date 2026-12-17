@@ -7,7 +7,9 @@
 - **分析**：可点选的人体图（2D + 3D，按肌群与子部位上色）、进步曲线
 - **知识库**：分片直传 MinIO → Tika/OCR 解析 → 混合分块 → DashScope 向量化 → ES 检索
   （BM25 + kNN + 原生 RRF；老版本 ES 自动回退到应用侧 RRF）
-- **智能体**：接 OpenAI 兼容的大模型，用自然语言记录、拍照识别饮食（目前非流式；流式在 P5）
+- **智能体**：接 OpenAI 兼容的大模型，用自然语言记录、拍照识别饮食；P5 起为 **WebSocket 流式**
+  多会话对话（会话侧栏 / 逐字输出 / 停止 / 参考来源 / 工具状态），并能调 `search_knowledge`
+  检索你的知识库；模型由管理员在「设置」里统一配置（普通用户只读）；非流式 `/api/agent/chat` 保留作降级
 - **账号**：邮箱验证码注册 / 登录 / 双 token（access 内存 + refresh httpOnly cookie）/ 重置密码；
   每条数据按 `user_id` 隔离
 - **数据**：每次写入记 `change_log`，智能体的改动可撤销
@@ -26,15 +28,18 @@
 | P1.5 | 多用户隔离（14 张表里的 8 张加 `user_id`，读路径逐条过滤） | 完成 |
 | P3 | 文件上传：分片预签名直传 + MinIO 合并 + Tika/OCR 解析 + 混合分块 | 完成 |
 | P4 | RAG 检索：DashScope embedding + ES 双路 + RRF + 调试接口 + `/kb` 页面 | 完成 |
-| P5 | 智能体 + WebSocket 流式 + `search_knowledge` 工具 + 管理员统一模型配置 | 待做 |
+| P5 | 智能体 + WebSocket 流式 + `search_knowledge` 工具 + 管理员统一模型配置 | 完成（2026-12-17；真机 E2E 见 [`docs/2026-12-17-P5交接与真机验证.md`](docs/2026-12-17-P5交接与真机验证.md)） |
 | P6 | 部署收尾：MySQL profile/迁移、HTTPS、备份、监控 | 待做（见下） |
 
-**P6 上线前还差的事**（细节见 [`docs/2026-12-16-P3P4-交接报告.md`](docs/2026-12-16-P3P4-交接报告.md) 第 6 节）：
+**P6 上线前还差的事**（细节见 [`docs/2026-12-16-P3P4-交接报告.md`](docs/2026-12-16-P3P4-交接报告.md) 第 6 节与 [`docs/2026-12-17-P5交接与真机验证.md`](docs/2026-12-17-P5交接与真机验证.md) 第 5 节）：
 
 1. **MySQL 运行时**：开发/测试库仍是 SQLite；compose 虽起了 MySQL，但缺 MySQL profile 与 MySQL 版迁移，
    直接 `docker compose up` 时 `app` 起不来。
 2. 服务器装 ES 8.15 + IK 分词插件；`.env` 里填 `MINIO_PUBLIC_ENDPOINT`。
-3. 真机验证 MinIO / ES RRF / DashScope / OCR（本地开发没有起过这些服务，只有桩测试）。
+3. 部署侧注意：`/ws/agent` 的 token 在查询串里，Nginx access_log 对 `/ws/` 建议关闭或脱敏；
+   `/ws/` 反代需保留 Upgrade 与长读超时（`deploy/nginx.conf` 已有）。
+4. ~~真机验证 MinIO / ES / DashScope / OCR~~：2026-12-17 已在本地 dev 栈跑通（上传/分片合并/OCR/检索/删除），
+   并修掉 3 个真机问题（见 `aad6823`）；P5 流式对话 + `search_knowledge` 也已真机验证（DeepSeek + ES + IK + MinIO）。
 
 ---
 
@@ -104,14 +109,24 @@ pnpm dev                                    # 只起 Vite（/api 代理需自己
 ### 测试
 
 ```
-后端   579 通过 / 9 跳过    powershell -File scripts/mvn-locked.ps1 clean test
-前端   397 通过             cd frontend; pnpm test
+后端   637 条               powershell -File scripts/mvn-locked.ps1 clean test
+       （Redis 在跑：0 失败 / 1 跳过；Redis 不在：8 条 JwtServiceTest + 1 条原有跳过）
+前端   474 通过             cd frontend; pnpm test
        类型检查             cd frontend; pnpm exec vue-tsc --noEmit
+       构建                 cd frontend; pnpm build
 ```
 
-跳过的 9 条是 8 个需要真实 Redis 的 refresh rotation 测试 + 1 条原有跳过。
-知识库相关 120 条后端测试 + 54 条前端测试覆盖：分块/解析/OCR/embedding/ES 请求形状/原生 RRF 与回退/
-上传全链路（假外部服务）/双用户隔离/删除与失败重试/前端分片直传与轮询。
+知识库 + 智能体相关覆盖：分块/解析/OCR/embedding/ES 请求形状/原生 RRF 与回退/上传全链路
+（假外部服务）/双用户隔离/删除与失败重试/前端分片直传与轮询；P5 的 SSE 流式解析（工具调用分片累积、
+取消、错误）、`search_knowledge` 工具与用户隔离、流式对话编排（事件顺序/停止/失败部分落库/工具轮耗尽）、
+WebSocket 握手鉴权与停止/并发（真 Tomcat 端口）、会话 CRUD 与越权、管理员配置分权；前端 WS 流式渲染、
+会话侧栏、停止与历史「已停止」、安全 Markdown 渲染（含 XSS 用例）、参考来源、降级（含新对话先建会话）、
+设置页分权等。
+
+**真机联调**（P3/P4/P5 都已在本地 dev 栈跑通）：起停步骤、WSL 空闲自动关机的 keepalive 技巧、
+P5 的 REST/WS 契约与真机验证记录见 [`docs/2026-12-17-P5交接与真机验证.md`](docs/2026-12-17-P5交接与真机验证.md)。
+`frontend/vite.config.ts` 已配好本地代理：`/api`、`/ws`（WebSocket，`ws: true`）→ 8080，
+`/change-kb` → 9100 且 `changeOrigin: false`（分片直传要保留 Host 才能过 MinIO 预签名）。
 
 ---
 

@@ -36,10 +36,12 @@ class AgentToolsTest extends com.change.security.LoggedInTestBase {
     @Autowired ObjectMapper json;
 
     @Test
-    void 白名单是固定的那九个() {
+    void 白名单是固定的那十一个() {
         assertThat(tools.names()).containsExactlyInAnyOrder(
                 "weekly_volume", "recent_sessions", "today_nutrition",
                 "search_exercises", "search_foods", "create_food", "body_metrics",
+                // P5：知识库检索作为工具（P4 的混合检索）
+                "search_knowledge",
                 "record_workout", "record_meal", "record_body_metric");
     }
 
@@ -83,7 +85,8 @@ class AgentToolsTest extends com.change.security.LoggedInTestBase {
     @Test
     void 每个工具的定义都带合法_JSON_Schema() throws Exception {
         var specs = tools.specs();
-        assertThat(specs).hasSize(10);
+        // P5：10 → 11（新增 search_knowledge）
+        assertThat(specs).hasSize(11);
         for (var s : specs) {
             assertThat(s.name()).isNotBlank();
             assertThat(s.description()).isNotBlank();

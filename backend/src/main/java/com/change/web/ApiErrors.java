@@ -89,6 +89,13 @@ public class ApiErrors {
         return Map.of("error", e.getMessage() == null ? "知识库资源不存在" : e.getMessage());
     }
 
+    /** 智能体会话不存在 / 不是当前用户的。 */
+    @ExceptionHandler(com.change.agent.AgentNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public Map<String, Object> agentNotFound(com.change.agent.AgentNotFoundException e) {
+        return Map.of("error", e.getMessage() == null ? "会话不存在" : e.getMessage());
+    }
+
     /** 身份不够（非管理员建公共库 / 往公共库上传）。 */
     @ExceptionHandler(com.change.kb.KbForbiddenException.class)
     @ResponseStatus(HttpStatus.FORBIDDEN)

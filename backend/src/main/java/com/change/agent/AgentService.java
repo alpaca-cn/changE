@@ -103,7 +103,14 @@ public class AgentService {
      * @throws IllegalArgumentException 参数问题
      */
     public ChatResult chat(String userMessage) {
-        return chat(userMessage, null);
+        return chat(userMessage, null, null);
+    }
+
+    /**
+     * 兼容旧签名：不指定会话（= 当前用户最近活跃的会话）。
+     */
+    public ChatResult chat(String userMessage, String imageDataUrl) {
+        return chat(userMessage, imageDataUrl, null);
     }
 
     /**
@@ -113,7 +120,7 @@ public class AgentService {
      * 手机原图 3-5 MB，base64 之后更大，而且模型看 1024px 就够了。压缩放在前端
      * 意味着传上来的就是能直接发给模型的形状，后端不用再解码、缩放、重编码一遍。
      */
-    public ChatResult chat(String userMessage, String imageDataUrl) {
+    public ChatResult chat(String userMessage, String imageDataUrl, Long requestedSessionId) {
         if ((userMessage == null || userMessage.isBlank())
                 && (imageDataUrl == null || imageDataUrl.isBlank())) {
             throw new IllegalArgumentException("说点什么，或者发张图");
@@ -129,7 +136,18 @@ public class AgentService {
             throw new LlmClient.LlmException("还没有配置模型，先去「设置」里填 API key。");
         }
 
-        long sessionId = currentSession();
+        // 指定了会话就用它（WebSocket 失败降级时前端会带当前会话 id，不能把消息落进别的会话）；
+        // 不指定则沿用「当前用户最近活跃的会话」。
+        long userId = com.change.security.CurrentUser.requireId();
+        long sessionId;
+        if (requestedSessionId == null) {
+            sessionId = currentSession();
+        } else {
+            if (!ownsSession(requestedSessionId, userId)) {
+                throw new IllegalArgumentException("会话不存在或已删除");
+            }
+            sessionId = requestedSessionId;
+        }
         String text = userMessage == null ? "" : userMessage;
         if (imageDataUrl != null && !imageDataUrl.isBlank() && text.isBlank()) {
             text = "看看这张图";   // 只发图不说话时给模型一个锚点，否则它可能回一句空话
@@ -225,14 +243,24 @@ public class AgentService {
     private long currentSession() {
         long userId = com.change.security.CurrentUser.requireId();
         List<Long> ids = jdbc.queryForList(
-                "SELECT id FROM chat_session WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                // 最近有活动的会话（V16 的 updated_at；旧行/旧接口为空时退回 created_at）
+                "SELECT id FROM chat_session WHERE user_id = ? "
+                        + "ORDER BY COALESCE(updated_at, created_at) DESC, id DESC LIMIT 1",
                 Long.class, userId);
         if (!ids.isEmpty()) {
             return ids.get(0);
         }
-        jdbc.update("INSERT INTO chat_session(title, created_at, user_id) VALUES (?, ?, ?)",
-                "和训练助手聊天", LocalDateTime.now().format(TS), userId);
+        jdbc.update("INSERT INTO chat_session(title, created_at, user_id, updated_at) VALUES (?, ?, ?, ?)",
+                "和训练助手聊天", LocalDateTime.now().format(TS), userId, LocalDateTime.now().format(TS));
         return jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
+    }
+
+    /** 这个会话是不是当前用户的（指定 sessionId 的旧非流式接口用）。 */
+    private boolean ownsSession(long sessionId, long userId) {
+        Integer n = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chat_session WHERE id = ? AND user_id = ?",
+                Integer.class, sessionId, userId);
+        return n != null && n > 0;
     }
 
     private void appendMessage(long sessionId, String role, String content, List<String> toolNames) {
@@ -249,6 +277,9 @@ public class AgentService {
                         + "VALUES (?, ?, ?, ?, ?, ?)",
                 sessionId, role, content, calls, LocalDateTime.now().format(TS),
                 com.change.security.CurrentUser.requireId());
+        // 让会话列表按「最近活动」排序（V16）：非流式降级消息也参与排序
+        jdbc.update("UPDATE chat_session SET updated_at = ? WHERE id = ?",
+                LocalDateTime.now().format(TS), sessionId);
     }
 
     /** 读回最近的消息作为上下文。上限 20 条：聊得再久，模型也不需要全部。 */

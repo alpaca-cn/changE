@@ -68,6 +68,9 @@ public class SecurityConfig {
                         // 认证态）→ 任何未处理异常都被改写成 **401 空正文**，把 500 的真实
                         // 原因吞掉（2026-12-17 真机验证踩到：Redis 挂了，登录接口回 401）。
                         .requestMatchers("/api/health", "/actuator/**", "/error").permitAll()
+                        // WebSocket 握手走查询串 token（浏览器 WS 不能带 Authorization 头），
+                        // 由 AgentHandshakeInterceptor 校验，不能在这里被 HTTP 鉴权先挡成 401。
+                        .requestMatchers("/ws/**").permitAll()
                         // 知识库检索的公共部分也要登录：检索结果按 user_id 过滤，
                         // 匿名请求拿不到任何有意义的东西
                         .anyRequest().authenticated())

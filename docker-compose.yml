@@ -62,11 +62,9 @@ services:
       SPRING_MAIL_PORT: ${MAIL_PORT:-587}
       SPRING_MAIL_USERNAME: ${MAIL_USERNAME}
       SPRING_MAIL_PASSWORD: ${MAIL_PASSWORD}
-      # 模型与 embedding
+      # embedding / OCR（应用内模型配置不再走 env：管理员在「设置」页填，
+      # 存 app-data 卷的 agent.json；见 .env.example 与部署文档）
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY}
-      LLM_BASE_URL: ${LLM_BASE_URL}
-      LLM_MODEL: ${LLM_MODEL}
-      LLM_API_KEY: ${LLM_API_KEY}
       # token 签名密钥（务必改掉，见 .env.example）
       JWT_SECRET: ${JWT_SECRET}
     volumes:

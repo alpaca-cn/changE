@@ -168,10 +168,14 @@ class SchemaTest {
                 "origin"));
         expectedColumns.put("body_metric", List.of(
                 "id", "measured_on", "metric_type", "value", "unit", "note", "user_id"));
+        // V16 追加：chat_session.updated_at（会话列表按最近活动排序）；
+        // chat_message 的 references_json（参考来源）与 elapsed_ms（本轮用时）。
+        // V17 追加：chat_message.stopped（这一轮是否被用户停止，历史里标「已停止」）。
         expectedColumns.put("chat_session", List.of(
-                "id", "title", "created_at", "user_id"));
+                "id", "title", "created_at", "user_id", "updated_at"));
         expectedColumns.put("chat_message", List.of(
-                "id", "session_id", "role", "content", "tool_calls", "created_at", "user_id"));
+                "id", "session_id", "role", "content", "tool_calls", "created_at", "user_id",
+                "references_json", "elapsed_ms", "stopped"));
         expectedColumns.put("change_log", List.of(
                 "id", "changed_at", "origin", "action", "target_table", "target_id",
                 "before_json", "after_json", "chat_session_id", "undone", "user_id"));
