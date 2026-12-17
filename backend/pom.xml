@@ -74,6 +74,11 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-validation</artifactId>
     </dependency>
+    <!-- 智能体流式对话（P5）：WebSocket 端点 /ws/agent（SSE 只能下行，无法支持停止/撤销上行指令） -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-websocket</artifactId>
+    </dependency>
     <!-- MySQL 驱动 -->
     <dependency>
       <groupId>com.mysql</groupId>

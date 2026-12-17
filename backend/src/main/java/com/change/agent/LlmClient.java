@@ -92,6 +92,44 @@ public interface LlmClient {
      */
     Reply complete(AgentSettingsStore.Settings settings, List<Turn> turns, List<ToolSpec> tools);
 
+    /**
+     * 流式发一轮（WebSocket 对话用）：正文增量通过 {@link StreamSink#delta} 实时回调，
+     * 返回值与 {@link #complete} 相同（完整正文 + 累积后的 toolCalls）。
+     *
+     * <p><b>默认实现退化为一轮 complete 再整段回调</b>：没有实现 SSE 的提供方（或测试里的
+     * 假模型）不必改就能工作，代价是用户要等整段生成完才看到字。真实提供方由
+     * {@code OpenAiCompatibleClient} 覆盖。
+     *
+     * <p><b>取消语义</b>：实现应在读下一块数据之前检查 {@link StreamSink#cancelled()}；
+     * 一旦为 true 就停止读取、关闭连接，并返回**已累积**的正文与工具调用。调用方
+     * （AgentChatService）负责把已生成的部分落库并告诉前端「已停止」。
+     *
+     * <p>工具调用在流式协议里是分片下发的（`delta.tool_calls[].function.arguments` 是
+     * 一段段字符串），实现必须按 index 累积成完整的 {@link ToolCall} 再返回。
+     */
+    default Reply stream(AgentSettingsStore.Settings settings, List<Turn> turns,
+                         List<ToolSpec> tools, StreamSink sink) {
+        Reply r = complete(settings, turns, tools);
+        if (r.content() != null && !r.content().isEmpty() && !sink.cancelled()) {
+            sink.delta(r.content());
+        }
+        return r;
+    }
+
+    /**
+     * 流式回调。
+     *
+     * <p>`cancelled()` 由用户点「停止」或 WebSocket 断开触发：实现每读完一块就检查一次，
+     * 为 true 时尽快停手——继续读完既浪费 token 也让用户觉得「点了停止还在出字」。
+     */
+    interface StreamSink {
+        /** 收到一小段正文（可能是几个字）。实现不要在这里抛异常。 */
+        void delta(String content);
+
+        /** 是否已被取消。 */
+        boolean cancelled();
+    }
+
     /** 调用失败。message 会原样显示给用户，所以必须是人能读懂的。 */
     class LlmException extends RuntimeException {
         public LlmException(String message) {
