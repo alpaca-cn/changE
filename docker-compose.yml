@@ -35,6 +35,8 @@ services:
       # 127.0.0.1:0（随机端口），Nginx 连不上（见 application.yml 的 server 段）
       SERVER_ADDRESS: 0.0.0.0
       SERVER_PORT: 8080
+      # P6：生产用 MySQL profile（application-mysql.yml：MySQL 方言 + db/migration-mysql）
+      SPRING_PROFILES_ACTIVE: mysql
       # 模型配置（agent.json）与其它数据文件落在卷里，重建容器不丢
       CHANGE_DATA_DIR: /app/data
       # 数据库
@@ -45,6 +47,9 @@ services:
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      # 必须显式打开：application.yml 默认 CHANGE_REDIS_ENABLED=false（桌面端形态），
+      # 不设的话即使 host/password 都对了，CacheConfig 也会走 NoOp，生产 Redis 形同虚设。
+      CHANGE_REDIS_ENABLED: "true"
       # Elasticsearch
       ES_URI: http://elasticsearch:9200
       # Kafka

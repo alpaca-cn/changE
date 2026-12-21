@@ -192,10 +192,11 @@ public class BodyMapService {
         long userId = com.change.security.CurrentUser.requireId();
 
         jdbc.query(LAST_TRAINED_SQL, rs -> {
-            String lastOn = rs.getString("last_on");
+            // MySQL 的 MAX(DATE) 是 java.sql.Date；SQLite 是字符串（MAX 按字典序）。统一归一。
+            LocalDate lastOn = com.change.config.SqlReads.toLocalDate(rs.getObject("last_on"));
             // 聚合列在「有行」时不可能为 null（session_date 非空），这里只是不替数据库撒谎
             if (lastOn != null) {
-                out.put(rs.getLong("muscle_id"), LocalDate.parse(lastOn));
+                out.put(rs.getLong("muscle_id"), lastOn);
             }
         }, userId);
         return out;

@@ -12,6 +12,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 数据备份：把整个库导出成一个独立文件。
@@ -57,10 +58,25 @@ public class BackupService {
 
     private final JdbcTemplate jdbc;
     private final Path dataDir;
+    private final boolean mysql;
 
-    public BackupService(JdbcTemplate jdbc, @Value("${change.data-dir}") String dataDir) {
+    /** Spring 注入用这一个（类里有两个构造器，必须显式标 @Autowired，否则 Spring 找不到默认构造器）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    public BackupService(JdbcTemplate jdbc, @Value("${change.data-dir}") String dataDir,
+                         com.change.config.OrmColumnSupport orm) {
         this.jdbc = jdbc;
         this.dataDir = Path.of(dataDir).toAbsolutePath().normalize();
+        this.mysql = orm.isMysql();
+    }
+
+    /**
+     * 兼容旧构造（测试直接 new）：默认按 SQLite 处理。
+     * Spring 注入用上面带 OrmColumnSupport 的那个。
+     */
+    public BackupService(JdbcTemplate jdbc, String dataDir) {
+        this.jdbc = jdbc;
+        this.dataDir = Path.of(dataDir).toAbsolutePath().normalize();
+        this.mysql = false;
     }
 
     /** 一次备份的结果。 */
@@ -75,6 +91,14 @@ public class BackupService {
      * @throws IllegalStateException 目标目录不可写、或 SQLite 拒绝生成
      */
     public Backup create() {
+        if (mysql) {
+            // `VACUUM INTO` 是 SQLite 专属语法，MySQL 上没有对应物；而 MySQL 运行时的
+            // 备份方案是 deploy/backup.sh 里的 mysqldump（按天 tar/gzip 到 deploy/backup）。
+            // 这里明确说清楚，不要抛一句 SQL 语法错让用户以为坏了。
+            throw new IllegalStateException(
+                    "MySQL 运行时不能用这里的「立即备份」：请用 deploy/backup.sh（mysqldump）做数据库备份；"
+                            + "SQLite 版才支持导出单文件。");
+        }
         Path dir = targetDir();
         String base = "change-backup-" + LocalDateTime.now().format(STAMP);
         Path file = uniqueIn(dir, base);
@@ -132,6 +156,24 @@ public class BackupService {
         }
         out.sort(Comparator.comparing(Backup::path).reversed());
         return out;
+    }
+
+    /**
+     * 给「设置」页的信息：备份落在哪 + 怎么恢复。
+     *
+     * <p>SQLite 与 MySQL 的恢复方式不同：前者靠把单文件换回 change.db，后者是
+     * mysqldump 的 .sql.gz（deploy/backup.sh）+ mysql 客户端导入。
+     */
+    public Map<String, Object> info() {
+        if (mysql) {
+            return Map.of(
+                    "dataDir", dataDir.toString(),
+                    "note", "MySQL 运行时：备份由部署机的 deploy/backup.sh（mysqldump，每日）完成，"
+                            + "输出在 deploy/backup/change-*.sql.gz；恢复用 mysql 客户端导入。");
+        }
+        return Map.of(
+                "dataDir", targetDir().toString(),
+                "note", "恢复：关掉应用，把备份文件改名成 change.db 放回数据目录。");
     }
 
     /** 备份落在哪：优先 Documents，拿不到就退回数据目录。 */

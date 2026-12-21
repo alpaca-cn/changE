@@ -105,6 +105,12 @@
       <groupId>org.flywaydb</groupId>
       <artifactId>flyway-core</artifactId>
     </dependency>
+    <!-- Flyway 11 起 MySQL 支持拆成独立模块：缺它时 flyway-core 只认 SQLite/Postgres，
+         连 MySQL 会在 migrate 时抛 "Unsupported Database: MySQL"。版本由 Spring Boot BOM 管理。 -->
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-mysql</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>org.springframework.boot</groupId>

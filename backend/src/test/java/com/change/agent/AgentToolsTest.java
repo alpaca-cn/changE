@@ -149,6 +149,7 @@ class AgentServiceTest extends com.change.security.LoggedInTestBase {
 
     @Autowired AgentTools tools;
     @Autowired com.change.service.ChangeLogService changeLog;
+    @Autowired com.change.config.OrmColumnSupport orm;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @Autowired com.change.repo.AppUserRepo users;
@@ -175,7 +176,7 @@ class AgentServiceTest extends com.change.security.LoggedInTestBase {
     private AgentService service(FakeLlm llm, Path dir) {
         AgentSettingsStore store = new AgentSettingsStore(dir.toString(), json);
         store.update("https://example.invalid/v1", "test-model", "k");
-        return new AgentService(tools, llm, store, changeLog, jdbc, json);
+        return new AgentService(tools, llm, store, changeLog, jdbc, orm, json);
     }
 
     @Test
@@ -247,7 +248,7 @@ class AgentServiceTest extends com.change.security.LoggedInTestBase {
     @Test
     void 没配置时提示去设置里填(@TempDir Path dir) {
         AgentSettingsStore empty = new AgentSettingsStore(dir.toString(), json);
-        AgentService svc = new AgentService(tools, new FakeLlm(), empty, changeLog, jdbc, json);
+        AgentService svc = new AgentService(tools, new FakeLlm(), empty, changeLog, jdbc, orm, json);
 
         assertThatThrownBy(() -> svc.chat("你好"))
                 .isInstanceOf(LlmClient.LlmException.class)

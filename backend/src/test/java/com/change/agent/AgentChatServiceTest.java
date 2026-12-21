@@ -76,6 +76,7 @@ class AgentChatServiceTest extends LoggedInTestBase {
     @Autowired AgentTools tools;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
+    @Autowired com.change.config.OrmColumnSupport orm;
     @Autowired AppUserRepo users;
     @Autowired KbLibraryRepo libraries;
     @Autowired KbDocumentRepo documents;
@@ -99,7 +100,7 @@ class AgentChatServiceTest extends LoggedInTestBase {
         store = new AgentSettingsStore(dir.toString(), json);
         store.update("https://example.invalid/v1", "test-model", "k");
         llm = new FakeLlm();
-        service = new AgentChatService(tools, llm, store, jdbc, json);
+        service = new AgentChatService(tools, llm, store, jdbc, orm, json);
     }
 
     @AfterEach

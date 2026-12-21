@@ -1,6 +1,8 @@
 package com.change.domain;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * 动作字典：一个可被记录的动作（杠铃卧推、平板支撑……）。
@@ -56,7 +58,15 @@ public class Exercise {
     @Column(name = "category")
     public String category;
 
-    /** 动作做法，多段用 {@code \n} 连接。可能为 null（876 条里 5 条没有）。 */
+    /**
+     * 动作做法，多段用 {@code \n} 连接。可能为 null（876 条里 5 条没有）。
+     *
+     * <p>{@code @JdbcTypeCode(LONGVARCHAR)}：真实数据最长 3214 字符（Power Clean）。
+     * 默认映射是 varchar(255)，MySQL 上会在 import 第 N 条直接 "Data too long"；
+     * LONGVARCHAR 在 MySQL 方言下落成 {@code text}（16MB），在 SQLite 下仍是 text
+     * （validate 两边都认）。不用 @Lob：Hibernate 在 SQLite 上会期望 clob，而库里是 text。
+     */
+    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
     @Column(name = "instructions")
     public String instructions;
 
@@ -66,6 +76,7 @@ public class Exercise {
      * <p>与上面的英文原文分列存放：原文是上游数据，覆盖后取不回来；译文是派生的，
      * 可重生成，并且漏译或译错时还能回退到原文。可能为 null。
      */
+    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
     @Column(name = "instructions_zh")
     public String instructionsZh;
 

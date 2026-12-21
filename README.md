@@ -29,17 +29,28 @@
 | P3 | 文件上传：分片预签名直传 + MinIO 合并 + Tika/OCR 解析 + 混合分块 | 完成 |
 | P4 | RAG 检索：DashScope embedding + ES 双路 + RRF + 调试接口 + `/kb` 页面 | 完成 |
 | P5 | 智能体 + WebSocket 流式 + `search_knowledge` 工具 + 管理员统一模型配置 | 完成（2026-12-17；真机 E2E 见 [`docs/2026-12-17-P5交接与真机验证.md`](docs/2026-12-17-P5交接与真机验证.md)） |
-| P6 | 部署收尾：MySQL profile/迁移、HTTPS、备份、监控 | 待做（见下） |
+| P6 | 部署收尾：MySQL profile + MySQL 版迁移、真机验证、备份、部署文档 | 完成（2026-12-21；报告见 [`docs/2026-12-21-P6完成报告.md`](docs/2026-12-21-P6完成报告.md)） |
 
-**P6 上线前还差的事**（细节见 [`docs/2026-12-16-P3P4-交接报告.md`](docs/2026-12-16-P3P4-交接报告.md) 第 6 节与 [`docs/2026-12-17-P5交接与真机验证.md`](docs/2026-12-17-P5交接与真机验证.md) 第 5 节）：
+**P6 已完成的事**（2026-12-21，全部在本地真机 MySQL 8.4 + ES 8.10.4+IK + MinIO + Redis 上验证）：
 
-1. **MySQL 运行时**：开发/测试库仍是 SQLite；compose 虽起了 MySQL，但缺 MySQL profile 与 MySQL 版迁移，
-   直接 `docker compose up` 时 `app` 起不来。
-2. 服务器装 ES 8.15 + IK 分词插件；`.env` 里填 `MINIO_PUBLIC_ENDPOINT`。
-3. 部署侧注意：`/ws/agent` 的 token 在查询串里，Nginx access_log 对 `/ws/` 建议关闭或脱敏；
-   `/ws/` 反代需保留 Upgrade 与长读超时（`deploy/nginx.conf` 已有）。
-4. ~~真机验证 MinIO / ES / DashScope / OCR~~：2026-12-17 已在本地 dev 栈跑通（上传/分片合并/OCR/检索/删除），
-   并修掉 3 个真机问题（见 `aad6823`）；P5 流式对话 + `search_knowledge` 也已真机验证（DeepSeek + ES + IK + MinIO）。
+1. **MySQL 运行时**：`application-mysql.yml`（`SPRING_PROFILES_ACTIVE=mysql`）换上 MySQL 方言、
+   Hikari 连接池、Flyway `db/migration-mysql`（V1–V17，与 SQLite 版语义逐条对齐）；compose 的 `app`
+   已设 profile 并显式打开 `CHANGE_REDIS_ENABLED=true`（默认 false 是桌面端形态，不设的话生产 Redis 不会生效）。
+2. **真机抓出并修掉的方言差异**（SQLite 测试测不到，详见报告）：`last_insert_rowid()` × 5 →
+   JDBC `RETURN_GENERATED_KEYS`；`pragma_table_info` → JDBC 元数据；`exercise.instructions` /
+   `instructions_zh` 长文本 → `@JdbcTypeCode(LONGVARCHAR)` + `TEXT`；派生表缺别名；
+   `java.sql.Date` 被当 String 强转（`last-performance` / `progress` / `body-map`）；`BIT(1)` 读成 Boolean、
+   `DATETIME` 读成空格分隔字符串（统一经 `SqlReads` 归一成 ISO）；MySQL 下「立即备份」改用 `deploy/backup.sh`。
+3. **自动化**：`MySqlProfileIT`（`*IT` 类，默认不收集；`CHANGE_MYSQL_TEST=1` 才启用）；
+   全量 SQLite 回归 **637 通过 / 0 失败 / 1 skip**；前端 474 通过 + `vue-tsc` 0 错。
+4. **备份**：`deploy/backup.sh` 的 mysqldump 真机演练过——导出 540 KB、恢复到临时库后
+   exercise 876 / app_user 9 / change_log 3636 / kb_document 2 行全部对上。
+
+**上线前仍需人工确认的**（属于服务器侧，不在仓库里）：
+1. 服务器装 ES 8.15 + IK 分词插件；`.env` 里填 `MINIO_PUBLIC_ENDPOINT`。
+2. `/ws/agent` 的 token 在查询串里，`deploy/nginx.conf` 已对 `/ws/` 关闭 access_log 并保留 Upgrade；
+   自写 Nginx 要照做。
+3. 监控：没有接告警平台，至少加一个 `/actuator/health` 的定时探测（见部署文档第 7 节）。
 
 ---
 
@@ -99,7 +110,7 @@ pnpm dev                                    # 只起 Vite（/api 代理需自己
 | MinIO | 9100 / 控制台 9101 |
 | Kafka | 9094（默认不启也没关系，文档处理走 `@Async`） |
 
-起停命令、`application-local.yml` 示例与内存注意事项见
+起停命令、内存注意事项与**用 MySQL profile 连 dev 栈**的方式见
 [`docs/本地开发环境.md`](docs/本地开发环境.md)。知识库需要填 `DASHSCOPE_API_KEY`（embedding + OCR）；
 不填时检索会降级为纯 BM25、图片文档会标 `FAILED` 并说明原因。
 
@@ -111,6 +122,7 @@ pnpm dev                                    # 只起 Vite（/api 代理需自己
 ```
 后端   637 条               powershell -File scripts/mvn-locked.ps1 clean test
        （Redis 在跑：0 失败 / 1 跳过；Redis 不在：8 条 JwtServiceTest + 1 条原有跳过）
+       MySQL 真机专项（`*IT`，默认不收集；需本地 MySQL 8）：CHANGE_MYSQL_TEST=1 mvn -o test -Dtest=MySqlProfileIT
 前端   474 通过             cd frontend; pnpm test
        类型检查             cd frontend; pnpm exec vue-tsc --noEmit
        构建                 cd frontend; pnpm build
@@ -148,7 +160,9 @@ scripts/    构建/发布/部署脚本、mvn-locked.ps1
 Kafka 收进 `--profile mq` 默认不启）。步骤、内存核算、Swap、HTTPS、备份与故障对照表见
 [`docs/部署到阿里云.md`](docs/部署到阿里云.md)。
 
-**当前部署手册还缺第 6 节列的 MySQL 运行时那一步**（先在 P6 补齐再上线）。
+MySQL 运行时已就绪：`SPRING_PROFILES_ACTIVE=mysql` + `db/migration-mysql`（V1–V17），
+compose 已配好；本地真机验证记录与上线前仍要人工做的事见
+[`docs/2026-12-21-P6完成报告.md`](docs/2026-12-21-P6完成报告.md)。
 桌面安装包与自动更新属于 `desktop` 分支，相关内容已从本 README 移除。
 
 ---

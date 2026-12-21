@@ -167,6 +167,8 @@ const info = ref<BackupInfo | null>(null)
 const backingUp = ref(false)
 const backupError = ref<string | null>(null)
 const justMade = ref<Backup | null>(null)
+/** MySQL 运行时没有 SQLite 的「导出单文件」：后端 info().note 会说明改用 deploy/backup.sh。 */
+const mysqlRuntime = computed(() => (info.value?.note ?? '').includes('MySQL 运行时'))
 
 async function loadBackups() {
   try {
@@ -360,11 +362,21 @@ onMounted(() => {
     <section class="block">
       <h3>数据备份</h3>
       <p class="hint">
-        这是本地应用——没有云、没有同步。硬盘坏了或文件夹被删，数据就没了。
-        备份是把整个库导出成一个独立文件：<b>导出来之后还要拷到别的地方</b>，留在同一块盘上不算备份。
+        数据存在服务器上——没有云、没有同步。硬盘坏了或文件夹被删，数据就没了。
+        备份是把整个库导出成一份独立文件：<b>导出来之后还要拷到别的地方</b>，留在同一块盘上不算备份。
+      </p>
+      <p v-if="mysqlRuntime" class="hint">
+        当前是 MySQL 运行时：数据库备份由服务器上的 <code>deploy/backup.sh</code>（mysqldump，每日）完成，
+        输出在 <code>deploy/backup/change-*.sql.gz</code>。下面的「立即备份」只对 SQLite 版有效。
       </p>
 
-      <button type="button" class="primary backup-btn" :disabled="backingUp" @click="makeBackup">
+      <button
+        type="button"
+        class="primary backup-btn"
+        :disabled="backingUp || mysqlRuntime"
+        :title="mysqlRuntime ? 'MySQL 运行时请用 deploy/backup.sh 备份' : ''"
+        @click="makeBackup"
+      >
         {{ backingUp ? '正在导出…' : '立即备份' }}
       </button>
 

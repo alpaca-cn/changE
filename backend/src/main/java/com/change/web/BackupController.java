@@ -28,10 +28,20 @@ public class BackupController {
         this.backups = backups;
     }
 
-    /** 导出一份。返回文件路径与大小——用户需要知道东西在哪，才能把它拷走。 */
+    /**
+     * 导出一份。返回文件路径与大小——用户需要知道东西在哪，才能把它拷走。
+     *
+     * <p>MySQL 运行时没有 SQLite 的「导出单文件」：{@code BackupService.create()} 抛
+     * {@link IllegalStateException}，这里映射成 409 + 可读中文说明（500 会让人以为坏了）。
+     */
     @PostMapping
     public BackupService.Backup create() {
-        return backups.create();
+        try {
+            return backups.create();
+        } catch (IllegalStateException e) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, e.getMessage());
+        }
     }
 
     /** 已有的备份，按时间倒序。没有就返回空数组，不是 404。 */
@@ -43,8 +53,6 @@ public class BackupController {
     /** 应用版本与数据目录位置，给「关于」和排查问题用。 */
     @GetMapping("/info")
     public Map<String, Object> info() {
-        return Map.of(
-                "dataDir", backups.targetDir().toString(),
-                "note", "恢复：关掉应用，把备份文件改名成 change.db 放回数据目录。");
+        return backups.info();
     }
 }

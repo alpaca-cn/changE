@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 变更日志：让「智能体可写」这件事有安全带。
@@ -92,10 +91,13 @@ public class ChangeLogService {
     private static final DateTimeFormatter ISO = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
 
     private final JdbcTemplate jdbc;
+    /** 自增主键回读 + 列白名单：SQLite 与 MySQL 两种运行时都走同一套 JDBC 标准接口（见类注释）。 */
+    private final com.change.config.OrmColumnSupport orm;
     private final ObjectMapper json = new ObjectMapper();
 
-    public ChangeLogService(JdbcTemplate jdbc) {
+    public ChangeLogService(JdbcTemplate jdbc, com.change.config.OrmColumnSupport orm) {
         this.jdbc = jdbc;
+        this.orm = orm;
     }
 
     public long recordInsert(String table, long targetId, Map<String, Object> after,
@@ -172,13 +174,15 @@ public class ChangeLogService {
         //     单元测试、启动期脚本）取到 null，保持可空——这些行不会被任何人的
         //     agent undoLast 选中（undoLast 按 user_id = 我 过滤）。
         Long userId = "import".equals(origin) ? null : com.change.security.CurrentUser.idOrNull();
-        jdbc.update("INSERT INTO change_log(changed_at, origin, action, target_table, " +
-                    "target_id, before_json, after_json, chat_session_id, undone, user_id) " +
-                    "VALUES (?,?,?,?,?,?,?,?,0,?)",
+        // 自增主键用 JDBC 标准 RETURN_GENERATED_KEYS 回读：SQLite 的 last_insert_rowid() 在
+        // MySQL 上不存在（那是 LAST_INSERT_ID()），而两条语句拆开在非事务下可能不在同一连接。
+        return orm.insertAndReturnId(
+                "INSERT INTO change_log(changed_at, origin, action, target_table, " +
+                        "target_id, before_json, after_json, chat_session_id, undone, user_id) " +
+                        "VALUES (?,?,?,?,?,?,?,?,0,?)",
                 LocalDateTime.now().format(ISO), origin, action, table, targetId,
                 before == null ? null : toJson(before), after == null ? null : toJson(after),
                 chatSessionId, userId);
-        return jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
     }
 
     /**
@@ -214,7 +218,7 @@ public class ChangeLogService {
             throw new IllegalArgumentException("找不到这条变更记录: " + logId);
         }
 
-        if (((Number) row.get("undone")).intValue() == 1) {
+        if (isTrue(row.get("undone"))) {
             throw new IllegalStateException("这条改动已经撤销过了: " + logId);
         }
 
@@ -327,11 +331,32 @@ public class ChangeLogService {
      *
      * 缓存：schema 由 Flyway 冻结，进程内不会变。
      */
-    private final Map<String, Set<String>> writableColumnsCache = new ConcurrentHashMap<>();
+    /**
+     * SQLite 把布尔列存成 INTEGER（0/1），MySQL 是 BIT(1)——connector-j 把它读成 Boolean。
+     * 两种形状都要认：真值 = Boolean.TRUE 或数值非 0。
+     */
+    private static boolean isTrue(Object value) {
+        if (value instanceof Boolean b) {
+            return b;
+        }
+        if (value instanceof Number n) {
+            return n.intValue() != 0;
+        }
+        if (value instanceof byte[] bytes) {
+            for (byte b : bytes) {
+                if (b != 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return value != null && "1".equals(value.toString());
+    }
 
     private Set<String> writableColumns(String table) {
-        return writableColumnsCache.computeIfAbsent(table, t -> Set.copyOf(jdbc.queryForList(
-                "SELECT name FROM pragma_table_info('" + t + "') WHERE pk = 0", String.class)));
+        // 经 JDBC 元数据取「真实存在且不是主键的列」：SQLite 用 pragma_table_info、MySQL 用
+        // information_schema，由驱动翻译，代码不分方言（见 OrmColumnSupport）。
+        return orm.writableColumns(table);
     }
 
     private String toJson(Map<String, Object> m) {

@@ -193,14 +193,15 @@ public class BodyMetricService {
                                               ORDER BY measured_on DESC, id DESC) AS rn
                     FROM body_metric
                     WHERE user_id = ?
-                )
+                ) latest
                 WHERE rn = 1
                 """,
                 (rs, rowNum) -> new TypeSummary(
                         rs.getString("metric_type"),
                         rs.getString("unit"),
                         rs.getDouble("value"),
-                        LocalDate.parse(rs.getString("measured_on")),
+                        // MySQL 的 DATE 经 getString 是 'YYYY-MM-DD'，但用 getObject 归一更稳
+                        com.change.config.SqlReads.toLocalDate(rs.getObject("measured_on")),
                         rs.getLong("n")),
                 com.change.security.CurrentUser.requireId());
 

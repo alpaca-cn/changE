@@ -3,6 +3,7 @@ package com.change.agent;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.change.config.OrmColumnSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -105,14 +106,16 @@ public class AgentChatService {
     private final LlmClient llm;
     private final AgentSettingsStore settings;
     private final JdbcTemplate jdbc;
+    private final OrmColumnSupport orm;
     private final ObjectMapper json;
 
     public AgentChatService(AgentTools tools, LlmClient llm, AgentSettingsStore settings,
-                            JdbcTemplate jdbc, ObjectMapper json) {
+                            JdbcTemplate jdbc, OrmColumnSupport orm, ObjectMapper json) {
         this.tools = tools;
         this.llm = llm;
         this.settings = settings;
         this.jdbc = jdbc;
+        this.orm = orm;
         this.json = json;
     }
 
@@ -154,8 +157,10 @@ public class AgentChatService {
                 (rs, i) -> new SessionView(
                         rs.getLong("id"),
                         rs.getString("title") == null ? "新对话" : rs.getString("title"),
-                        rs.getString("created_at"),
-                        rs.getString("updated_at"),
+                        // MySQL 的 DATETIME 经 getString 是空格分隔，SQLite 是 T 分隔；
+                        // 统一由 SqlReads 输出 ISO（前端 new Date() 在 Safari 上只认 T 分隔）。
+                        com.change.config.SqlReads.isoDateTime(rs, "created_at"),
+                        com.change.config.SqlReads.isoDateTime(rs, "updated_at"),
                         rs.getLong("message_count")),
                 userId);
     }
@@ -164,9 +169,9 @@ public class AgentChatService {
     public SessionView createSession(long userId, String title) {
         String now = LocalDateTime.now().format(TS);
         String clean = cleanTitle(title);
-        jdbc.update("INSERT INTO chat_session(title, created_at, user_id, updated_at) VALUES (?,?,?,?)",
+        long id = orm.insertAndReturnId(
+                "INSERT INTO chat_session(title, created_at, user_id, updated_at) VALUES (?,?,?,?)",
                 clean, now, userId, now);
-        long id = jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
         return new SessionView(id, clean, now, now, 0);
     }
 
@@ -201,7 +206,7 @@ public class AgentChatService {
                         parseReferences(rs.getString("references_json")),
                         rs.getObject("elapsed_ms") == null ? null : rs.getLong("elapsed_ms"),
                         rs.getObject("stopped") != null && rs.getInt("stopped") == 1,
-                        rs.getString("created_at")),
+                        com.change.config.SqlReads.isoDateTime(rs, "created_at")),
                 sessionId, userId, s, (long) (p - 1) * s);
         return new MessagePage(items, total == null ? 0 : total, p, s);
     }
@@ -428,9 +433,9 @@ public class AgentChatService {
 
     private long createSessionInternal(long userId, String title) {
         String now = LocalDateTime.now().format(TS);
-        jdbc.update("INSERT INTO chat_session(title, created_at, user_id, updated_at) VALUES (?,?,?,?)",
+        return orm.insertAndReturnId(
+                "INSERT INTO chat_session(title, created_at, user_id, updated_at) VALUES (?,?,?,?)",
                 cleanTitle(title), now, userId, now);
-        return jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
     }
 
     private boolean ownsSession(long userId, long sessionId) {
@@ -468,11 +473,11 @@ public class AgentChatService {
                 refs = null;
             }
         }
-        jdbc.update("INSERT INTO chat_message(session_id, role, content, tool_calls, created_at, "
+        return orm.insertAndReturnId(
+                "INSERT INTO chat_message(session_id, role, content, tool_calls, created_at, "
                         + "user_id, references_json, elapsed_ms, stopped) VALUES (?,?,?,?,?,?,?,?,?)",
                 sessionId, role, content, calls, LocalDateTime.now().format(TS),
                 userId, refs, elapsedMs, stopped);
-        return jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
     }
 
     /** 失败/取消时把已生成的部分正文落库（空内容不落，避免空气泡）。 */

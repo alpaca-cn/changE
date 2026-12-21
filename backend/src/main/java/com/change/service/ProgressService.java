@@ -231,7 +231,8 @@ public class ProgressService {
         long userId = com.change.security.CurrentUser.requireId();
 
         jdbc.query(PROGRESS_SQL, rs -> {
-            LocalDate date = LocalDate.parse(rs.getString("session_date"));
+            // MySQL 的 DATE 是 java.sql.Date；SQLite 是字符串。统一走 SqlReads 归一。
+            LocalDate date = com.change.config.SqlReads.toLocalDate(rs.getObject("session_date"));
             double weight = rs.getDouble("weight");
             int repetitions = rs.getInt("repetitions");
 

@@ -57,7 +57,9 @@ public class LastPerformanceService {
             return Optional.empty();
         }
         long sessionExerciseId = ((Number) rows.get(0).get("se_id")).longValue();
-        LocalDate date = LocalDate.parse((String) rows.get(0).get("session_date"));
+        // MySQL 的 DATE 列在 queryForList 里是 java.sql.Date（SQLite 是 String）。
+        // 直接 (String) 强转会在真机 MySQL 上 ClassCastException → 500，这里统一归一。
+        LocalDate date = com.change.config.SqlReads.toLocalDate(rows.get(0).get("session_date"));
 
         List<SetSnapshot> snapshots = sets.findBySessionExerciseIdOrderBySetIndexAsc(sessionExerciseId)
                 .stream()

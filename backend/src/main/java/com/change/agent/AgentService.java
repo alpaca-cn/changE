@@ -1,6 +1,7 @@
 package com.change.agent;
 
 import com.change.service.ChangeLogService;
+import com.change.config.OrmColumnSupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -47,15 +48,18 @@ public class AgentService {
     private final AgentSettingsStore settings;
     private final ChangeLogService changeLog;
     private final JdbcTemplate jdbc;
+    private final OrmColumnSupport orm;
     private final ObjectMapper json;
 
     public AgentService(AgentTools tools, LlmClient llm, AgentSettingsStore settings,
-                        ChangeLogService changeLog, JdbcTemplate jdbc, ObjectMapper json) {
+                        ChangeLogService changeLog, JdbcTemplate jdbc, OrmColumnSupport orm,
+                        ObjectMapper json) {
         this.tools = tools;
         this.llm = llm;
         this.settings = settings;
         this.changeLog = changeLog;
         this.jdbc = jdbc;
+        this.orm = orm;
         this.json = json;
     }
 
@@ -250,9 +254,9 @@ public class AgentService {
         if (!ids.isEmpty()) {
             return ids.get(0);
         }
-        jdbc.update("INSERT INTO chat_session(title, created_at, user_id, updated_at) VALUES (?, ?, ?, ?)",
+        return orm.insertAndReturnId(
+                "INSERT INTO chat_session(title, created_at, user_id, updated_at) VALUES (?, ?, ?, ?)",
                 "和训练助手聊天", LocalDateTime.now().format(TS), userId, LocalDateTime.now().format(TS));
-        return jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
     }
 
     /** 这个会话是不是当前用户的（指定 sessionId 的旧非流式接口用）。 */
@@ -303,8 +307,21 @@ public class AgentService {
     }
 
     private List<Map<String, Object>> history(long sessionId) {
-        return jdbc.queryForList(
+        // 走 JdbcTemplate 读 DATETIME：MySQL 下 getObject 是 LocalDateTime，SQLite 是字符串。
+        // 这里手写 RowMapper 把 created_at 归一成 ISO 字符串，保证两种库返回同一形状
+        // （旧实现直接 queryForList：MySQL 会给出 "2026-12-21 13:28:15.963191" 这种空格形式，
+        // 与 SQLite 的 T 分隔不一致，也与旧客户端的预期不符）。
+        return jdbc.query(
                 "SELECT role, content, tool_calls, created_at FROM chat_message "
-                        + "WHERE session_id = ? ORDER BY id ASC", sessionId);
+                        + "WHERE session_id = ? ORDER BY id ASC",
+                (rs, i) -> {
+                    Map<String, Object> row = new java.util.LinkedHashMap<>();
+                    row.put("role", rs.getString("role"));
+                    row.put("content", rs.getString("content"));
+                    row.put("tool_calls", rs.getString("tool_calls"));
+                    row.put("created_at", com.change.config.SqlReads.isoDateTime(rs, "created_at"));
+                    return row;
+                },
+                sessionId);
     }
 }
