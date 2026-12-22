@@ -124,7 +124,7 @@ public class NutritionService {
         meal.slot = input.slot();
         meal.eatenAt = input.eatenAt();
         meal.note = input.note();
-        meals.save(meal);
+        meals.saveAndFlush(meal);
         changeLog.recordInsert("meal", meal.id, mealSnapshot(meal), origin, null);
 
         int count = 0;
@@ -144,7 +144,7 @@ public class NutritionService {
             item.unitName = blankToNull(in.unitName());
             item.grams = grams;
             item.origin = "manual";
-            items.save(item);
+            items.saveAndFlush(item);
             changeLog.recordInsert("meal_item", item.id, itemSnapshot(item), origin, null);
 
             perItem.add(NutritionCalculator.forGrams(per100(food), grams));
@@ -285,6 +285,12 @@ public class NutritionService {
      */
     @Transactional
     public void moveMeal(long mealId, String slot) {
+        moveMeal(mealId, slot, USER_ORIGIN);
+    }
+
+    /** 带来源的改餐次：智能体改时传 agent，撤销时才分得清是谁动的。 */
+    @Transactional
+    public void moveMeal(long mealId, String slot, String origin) {
         Meal meal = meals.findById(mealId)
                 .orElseThrow(() -> new IllegalArgumentException("找不到这一餐：" + mealId));
 
@@ -303,8 +309,106 @@ public class NutritionService {
         }
         Map<String, Object> before = mealSnapshot(meal);
         meal.slot = slot;
-        meals.save(meal);
-        changeLog.recordUpdate("meal", mealId, before, mealSnapshot(meal), USER_ORIGIN, null);
+        meals.saveAndFlush(meal);
+        changeLog.recordUpdate("meal", mealId, before, mealSnapshot(meal), origin, null);
+    }
+
+    // ── P7：修改已有饮食（智能体工具用；单步一个变更日志，可撤销）──
+
+    /**
+     * 改一餐里的一个条目：换食物、改份量/单位。
+     *
+     * <p>{@code null} = 不动该字段。传了 {@code foodId} 或 {@code unitName} 就必须重算克数
+     * （不同食物的份量单位不同，旧克数不能沿用）；只改 {@code amount} 时沿用原单位重算。
+     * 只写一条 meal_item 的 update 日志，撤销能把食物、份量、克数一起写回。
+     */
+    @Transactional
+    public void updateMealItem(long itemId, Long foodId, Double amount, String unitName, String origin) {
+        MealItem item = items.findById(itemId)
+                .orElseThrow(() -> new IllegalArgumentException("找不到这个条目：" + itemId));
+        Meal meal = mealOf(item.mealId);
+        if (meal.userId != null && meal.userId != com.change.security.CurrentUser.requireId()) {
+            throw new IllegalArgumentException("找不到这个条目：" + itemId);
+        }
+        if (foodId == null && amount == null && unitName == null) {
+            throw new IllegalArgumentException("至少给一个要改的字段（foodId / amount / unitName）");
+        }
+        Map<String, Object> before = itemSnapshot(item);
+
+        long targetFoodId = foodId == null ? item.foodId : foodId;
+        Food food = foods.findById(targetFoodId)
+                .orElseThrow(() -> new IllegalArgumentException("找不到食物 id " + targetFoodId));
+        double targetAmount = amount == null ? item.amount : amount;
+        String targetUnit = unitName == null ? item.unitName : blankToNull(unitName);
+        double targetGrams = PortionConverter.toGrams(targetAmount, targetUnit, unitsOf(targetFoodId));
+
+        item.foodId = food.id;
+        item.amount = targetAmount;
+        item.unitName = targetUnit;
+        item.grams = targetGrams;
+        items.saveAndFlush(item);
+        changeLog.recordUpdate("meal_item", itemId, before, itemSnapshot(item), origin, null);
+    }
+
+    /**
+     * 给已有的一餐追加一个条目。新条目的 order_index 取当前最大值 + 1。
+     *
+     * @return 新条目 id
+     */
+    @Transactional
+    public long addMealItem(long mealId, long foodId, double amount, String unitName, String origin) {
+        Meal meal = mealOf(mealId);
+        if (meal.userId != null && meal.userId != com.change.security.CurrentUser.requireId()) {
+            throw new IllegalArgumentException("找不到这一餐：" + mealId);
+        }
+        Food food = foods.findById(foodId)
+                .orElseThrow(() -> new IllegalArgumentException("找不到食物 id " + foodId));
+        String unit = blankToNull(unitName);
+        double grams = PortionConverter.toGrams(amount, unit, unitsOf(food.id));
+        List<MealItem> existing = items.findByMealIdOrderByOrderIndexAsc(mealId);
+        int nextOrder = existing.isEmpty() ? 0 : existing.get(existing.size() - 1).orderIndex + 1;
+
+        MealItem item = new MealItem();
+        item.mealId = mealId;
+        item.foodId = food.id;
+        item.orderIndex = nextOrder;
+        item.amount = amount;
+        item.unitName = unit;
+        item.grams = grams;
+        item.origin = "manual";
+        items.saveAndFlush(item);
+        changeLog.recordInsert("meal_item", item.id, itemSnapshot(item), origin, null);
+        return item.id;
+    }
+
+    /**
+     * 改一餐的备注 / 日期（{@code null} = 不改；备注空串 = 清空）。
+     * 只写一条 meal 的 update 日志。
+     */
+    @Transactional
+    public void updateMeal(long mealId, String note, LocalDate mealDate, String origin) {
+        Meal meal = mealOf(mealId);
+        if (meal.userId != null && meal.userId != com.change.security.CurrentUser.requireId()) {
+            throw new IllegalArgumentException("找不到这一餐：" + mealId);
+        }
+        Map<String, Object> before = mealSnapshot(meal);
+        if (note != null) {
+            meal.note = blankToNull(note);
+        }
+        if (mealDate != null) {
+            meal.mealDate = mealDate;
+        }
+        Map<String, Object> after = mealSnapshot(meal);
+        if (before.equals(after)) {
+            return;
+        }
+        meals.saveAndFlush(meal);
+        changeLog.recordUpdate("meal", mealId, before, after, origin, null);
+    }
+
+    private Meal mealOf(long mealId) {
+        return meals.findById(mealId)
+                .orElseThrow(() -> new IllegalArgumentException("找不到这一餐：" + mealId));
     }
 
     /**

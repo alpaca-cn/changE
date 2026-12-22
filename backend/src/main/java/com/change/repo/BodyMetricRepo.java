@@ -33,12 +33,14 @@ public interface BodyMetricRepo extends JpaRepository<BodyMetric, Long> {
      */
     @Query("""
             select m from BodyMetric m
-            where (:metricType is null or m.metricType = :metricType)
+            where m.userId = :userId
+              and (:metricType is null or m.metricType = :metricType)
               and (:fromDate is null or m.measuredOn >= :fromDate)
               and (:toDate is null or m.measuredOn <= :toDate)
             order by m.measuredOn asc, m.id asc
             """)
-    List<BodyMetric> search(@Param("metricType") String metricType,
+    List<BodyMetric> search(@Param("userId") Long userId,
+                            @Param("metricType") String metricType,
                             @Param("fromDate") LocalDate fromDate,
                             @Param("toDate") LocalDate toDate,
                             Pageable page);

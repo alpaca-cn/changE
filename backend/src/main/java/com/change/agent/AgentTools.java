@@ -119,6 +119,41 @@ public class AgentTools {
                 schema(Map.of()),
                 a -> write(metrics.types()));
 
+        // ── P7：查询明细（改已有记录前先用它们拿到 id）──────────────
+
+        put(m, "session_detail", "查一次训练的完整明细：动作、每一组的 id、重量、次数、是否完成。"
+                        + "要修改某次训练或某一组之前先用它拿到 sessionId / setId；sessionId 可先用 recent_sessions 查。",
+                schemaWithRequired(Map.of("sessionId", numberProp("训练 id（recent_sessions 返回的 id）")),
+                        List.of("sessionId")),
+                a -> {
+                    long sessionId = num(a, "sessionId").longValue();
+                    var detail = workouts.sessionDetail(sessionId)
+                            .orElseThrow(() -> new IllegalArgumentException("找不到这次训练：" + sessionId));
+                    return write(detail);
+                });
+
+        put(m, "list_meals", "查某一天的各餐明细：每餐的 mealId、每个条目的 mealItemId、食物与份量。"
+                        + "要改某一餐或某个条目之前先用它拿到 id。不传 date 就是今天。",
+                schema(Map.of("date", stringProp("日期 YYYY-MM-DD；不填就是今天"))),
+                a -> write(nutrition.mealsOn(date(a))));
+
+        put(m, "list_body_metrics", "查身体数据的记录明细（带每条记录的 id、日期、类型、数值、单位、备注）。"
+                        + "要修改某条身体数据之前先用它拿到 id；可按类型与日期区间筛选。",
+                schemaWithRequired(Map.of(
+                        "type", stringProp("可选：指标类型 weight / body_fat / waist / chest / hip / arm / thigh / calf / shoulder"),
+                        "from", stringProp("可选：起始日期 YYYY-MM-DD（含）"),
+                        "to", stringProp("可选：截止日期 YYYY-MM-DD（含）"),
+                        "limit", numberProp("可选：最多返回多少条，默认 20，封顶 50")),
+                        List.of()),
+                a -> {
+                    int limit = 20;
+                    if (a.hasNonNull("limit") && a.get("limit").isNumber()) {
+                        limit = Math.max(1, Math.min(50, a.get("limit").asInt()));
+                    }
+                    return write(metrics.timeline(optText(a, "type"), optText(a, "from"),
+                            optText(a, "to"), limit));
+                });
+
         // 知识库检索（P5）：把 P4 的混合检索接成模型可调用的工具。
         //
         // 只返回当前用户可见的内容（个人私有库 + 公共库）——过滤在 KbSearchService 里
@@ -184,18 +219,21 @@ public class AgentTools {
                                 null, false, null, null, true, null, null));
                     }
                     var r = workouts.recordSession(new WorkoutService.SessionInput(
-                            date(a), text(a, "title"), null, null, null, null,
+                            date(a), optText(a, "title"), null, null, null, null,
                             List.of(new WorkoutService.ExerciseInput(exerciseId, null, null, list))), AGENT);
                     return write(Map.of("ok", true, "sessionId", r.sessionId(), "sets", r.sets()));
                 });
 
-        put(m, "record_meal", "记一餐（一个餐次下若干条目）。写完会进变更日志，可一键回退。",
-                schema(Map.of(
+        put(m, "record_meal", "记一餐（一个餐次下若干条目）。写完会进变更日志，可一键回退。"
+                        + "要改已有的一餐用 update_meal / update_meal_item / add_meal_item，不要重复记一餐。",
+                schemaWithRequired(Map.of(
                         "date", stringProp("日期 YYYY-MM-DD；不填就是今天"),
                         "slot", stringProp("餐次：breakfast / lunch / dinner / snack"),
+                        "note", stringProp("可选：备注，例如 训练后加餐"),
                         "items", new ArrayProp("条目，至少一条",
                                 Map.of("foodId", numberProp("食物 id"),
-                                        "grams", numberProp("克数"))))),
+                                        "grams", numberProp("克数")))),
+                        List.of("slot", "items")),
                 a -> {
                     JsonNode items = a.path("items");
                     if (!items.isArray() || items.isEmpty()) {
@@ -208,23 +246,176 @@ public class AgentTools {
                                 num(it, "foodId").longValue(), num(it, "grams").asDouble(), null));
                     }
                     var r = nutrition.recordMeal(new NutritionService.MealInput(
-                            date(a), text(a, "slot"), null, null, list), AGENT);
+                            date(a), text(a, "slot"), null, optText(a, "note"), list), AGENT);
                     return write(Map.of("ok", true, "mealId", r.mealId(), "items", r.items(),
                             "kcal", r.nutrition().kcal()));
                 });
 
-        put(m, "record_body_metric", "记一条身体数据（体重/体脂/围度）。写完会进变更日志，可一键回退。",
-                schema(Map.of(
+        put(m, "record_body_metric", "记一条身体数据（体重/体脂/围度）。写完会进变更日志，可一键回退。"
+                        + "用户是要改某条已有记录时用 update_body_metric，不要另记一条。",
+                schemaWithRequired(Map.of(
                         "date", stringProp("测量日期 YYYY-MM-DD；不填就是今天"),
-                        "metricType", stringProp("指标类型，例如 weight / bodyfat / waist / chest"),
+                        "metricType", stringProp("指标类型（合法值）：weight 体重 / body_fat 体脂率 / waist 腰围 / chest 胸围 / hip 臀围 / arm 臂围 / thigh 腿围 / calf 小腿围 / shoulder 肩宽"),
                         "value", numberProp("数值"),
-                        "unit", stringProp("单位，例如 kg / % / cm；不填按类型推断"))),
+                        "unit", stringProp("单位，例如 kg / % / cm；不填按类型推断"),
+                        "note", stringProp("可选：备注，例如 早上空腹")),
+                        List.of("metricType", "value")),
                 a -> {
                     var r = metrics.record(new BodyMetricService.MetricInput(
                             text(a, "date"), text(a, "metricType"),
                             num(a, "value").asDouble(),
-                            a.hasNonNull("unit") ? text(a, "unit") : null, null), AGENT);
+                            optText(a, "unit"), optText(a, "note")), AGENT);
                     return write(Map.of("ok", true, "id", r.id()));
+                });
+
+        // ── P7：修改已有记录（每个工具只写一条 update 变更日志，撤销可整步还原）──
+
+        put(m, "update_workout_session", "修改已有的一次训练的基本信息（标题、日期、备注、主观状态）。"
+                        + "只传要改的字段；sessionId 先用 recent_sessions 或 session_detail 拿到。",
+                schemaWithRequired(Map.of(
+                        "sessionId", numberProp("训练 id"),
+                        "title", stringProp("可选：新标题；传空串表示清空"),
+                        "date", stringProp("可选：新的训练日期 YYYY-MM-DD"),
+                        "perceivedState", stringProp("可选：主观状态/体感；传空串表示清空"),
+                        "note", stringProp("可选：新备注；传空串表示清空")),
+                        List.of("sessionId")),
+                a -> {
+                    long sessionId = num(a, "sessionId").longValue();
+                    LocalDate newDate = null;
+                    if (a.hasNonNull("date")) {
+                        newDate = LocalDate.parse(a.get("date").asText());
+                    }
+                    workouts.updateSession(sessionId, optText(a, "title"), optText(a, "note"),
+                            optText(a, "perceivedState"), newDate, AGENT);
+                    return write(Map.of("ok", true, "sessionId", sessionId));
+                });
+
+        put(m, "update_workout_set", "修改某一组：重量、次数、是否完成、持续秒数。"
+                        + "setId 先用 session_detail 拿到；只传要改的字段。",
+                schemaWithRequired(Map.of(
+                        "setId", numberProp("组 id（session_detail 里 sets[].id）"),
+                        "weight", numberProp("可选：新的重量 kg（>=0）"),
+                        "reps", numberProp("可选：新的次数（>=0 的整数）"),
+                        "completed", stringProp("可选：true 或 false（字符串），标记这组是否完成"),
+                        "durationSeconds", numberProp("可选：持续秒数（>0，自重/计时动作用）")),
+                        List.of("setId")),
+                a -> {
+                    long setId = num(a, "setId").longValue();
+                    Double weight = a.hasNonNull("weight") ? a.get("weight").asDouble() : null;
+                    Integer reps = a.hasNonNull("reps") ? a.get("reps").asInt() : null;
+                    Integer duration = a.hasNonNull("durationSeconds") ? a.get("durationSeconds").asInt() : null;
+                    Boolean completed = null;
+                    if (a.hasNonNull("completed")) {
+                        String raw = a.get("completed").asText().trim().toLowerCase();
+                        if ("true".equals(raw) || "false".equals(raw)) {
+                            completed = Boolean.parseBoolean(raw);
+                        } else {
+                            throw new IllegalArgumentException("completed 只能是 \"true\" 或 \"false\"");
+                        }
+                    }
+                    workouts.updateSet(setId, weight, reps, completed, duration, AGENT);
+                    return write(Map.of("ok", true, "setId", setId));
+                });
+
+        put(m, "add_workout_exercise", "给已有的一次训练追加一个动作（带若干组）。"
+                        + "exerciseId 先用 search_exercises 查；不要用 record_workout 重复记整次训练。",
+                schemaWithRequired(Map.of(
+                        "sessionId", numberProp("训练 id"),
+                        "exerciseId", numberProp("动作 id，必须来自 search_exercises"),
+                        "note", stringProp("可选：这个动作的备注"),
+                        "sets", new ArrayProp("组，至少一条",
+                                Map.of("weight", numberProp("重量 kg，自重动作可不填"),
+                                        "reps", numberProp("次数")))),
+                        List.of("sessionId", "exerciseId", "sets")),
+                a -> {
+                    long sessionId = num(a, "sessionId").longValue();
+                    long exerciseId = num(a, "exerciseId").longValue();
+                    JsonNode sets = a.path("sets");
+                    if (!sets.isArray() || sets.isEmpty()) {
+                        throw new IllegalArgumentException("sets 至少要有一条");
+                    }
+                    List<WorkoutService.SetInput> list = new ArrayList<>();
+                    for (JsonNode s : sets) {
+                        list.add(new WorkoutService.SetInput("normal",
+                                s.hasNonNull("weight") ? s.get("weight").asDouble() : null,
+                                s.hasNonNull("reps") ? s.get("reps").asInt() : null,
+                                null, false, null, null, true, null, null));
+                    }
+                    int added = workouts.addExercise(sessionId, exerciseId, optText(a, "note"), list, AGENT);
+                    return write(Map.of("ok", true, "sessionId", sessionId, "sets", added));
+                });
+
+        put(m, "update_meal", "修改已有的一餐：餐次、日期、备注。mealId 先用 list_meals 拿到；只传要改的字段。",
+                schemaWithRequired(Map.of(
+                        "mealId", numberProp("餐 id"),
+                        "slot", stringProp("可选：新餐次 breakfast / lunch / dinner / snack"),
+                        "date", stringProp("可选：新日期 YYYY-MM-DD"),
+                        "note", stringProp("可选：新备注；传空串表示清空")),
+                        List.of("mealId")),
+                a -> {
+                    long mealId = num(a, "mealId").longValue();
+                    String slot = optText(a, "slot");
+                    if (slot != null) {
+                        nutrition.moveMeal(mealId, slot, AGENT);
+                    }
+                    LocalDate newDate = a.hasNonNull("date") ? LocalDate.parse(a.get("date").asText()) : null;
+                    String note = optText(a, "note");
+                    if (newDate != null || note != null) {
+                        nutrition.updateMeal(mealId, note, newDate, AGENT);
+                    }
+                    return write(Map.of("ok", true, "mealId", mealId));
+                });
+
+        put(m, "update_meal_item", "修改一餐里的某个条目：换食物、改份量或单位。"
+                        + "mealItemId 先用 list_meals 拿到。只改 amount 时沿用原单位；"
+                        + "换食物或改单位会按该食物的份量单位重新算克数。",
+                schemaWithRequired(Map.of(
+                        "mealItemId", numberProp("条目 id（list_meals 里每餐的 items[].mealItemId）"),
+                        "foodId", numberProp("可选：新的食物 id（先 search_foods）"),
+                        "amount", numberProp("可选：新的份量数值（>0）"),
+                        "unitName", stringProp("可选：新的份量单位；不传沿用原标题目单位（换食物时必须传该食物可用的单位）")),
+                        List.of("mealItemId")),
+                a -> {
+                    long itemId = num(a, "mealItemId").longValue();
+                    Long foodId = a.hasNonNull("foodId") ? a.get("foodId").asLong() : null;
+                    Double amount = a.hasNonNull("amount") ? a.get("amount").asDouble() : null;
+                    String unitName = optText(a, "unitName");
+                    nutrition.updateMealItem(itemId, foodId, amount, unitName, AGENT);
+                    return write(Map.of("ok", true, "mealItemId", itemId));
+                });
+
+        put(m, "add_meal_item", "给已有的一餐追加一个条目（不要重复调用 record_meal 记整餐）。"
+                        + "foodId 先用 search_foods 查；unitName 不传时 amount 就是克数。",
+                schemaWithRequired(Map.of(
+                        "mealId", numberProp("餐 id（list_meals 返回）"),
+                        "foodId", numberProp("食物 id（search_foods 返回）"),
+                        "amount", numberProp("份量数值；unitName 不传时就是克数"),
+                        "unitName", stringProp("可选：份量单位，例如 份 / 碗；不传则 amount 是克数")),
+                        List.of("mealId", "foodId", "amount")),
+                a -> {
+                    long mealId = num(a, "mealId").longValue();
+                    long foodId = num(a, "foodId").longValue();
+                    double amount = num(a, "amount").asDouble();
+                    long itemId = nutrition.addMealItem(mealId, foodId, amount, optText(a, "unitName"), AGENT);
+                    return write(Map.of("ok", true, "mealId", mealId, "mealItemId", itemId));
+                });
+
+        put(m, "update_body_metric", "修改某条已有的身体数据：数值、日期、类型、单位、备注。"
+                        + "id 先用 list_body_metrics 拿到；只传要改的字段。改类型没给 unit 时按新类型默认单位。",
+                schemaWithRequired(Map.of(
+                        "id", numberProp("身体数据 id（list_body_metrics 返回）"),
+                        "value", numberProp("可选：新的数值（>=0）"),
+                        "date", stringProp("可选：新的测量日期 YYYY-MM-DD"),
+                        "metricType", stringProp("可选：新的指标类型 weight / body_fat / waist / chest / hip / arm / thigh / calf / shoulder"),
+                        "unit", stringProp("可选：新单位；传空串表示恢复该类型默认单位"),
+                        "note", stringProp("可选：新备注；传空串表示清空")),
+                        List.of("id")),
+                a -> {
+                    long id = num(a, "id").longValue();
+                    Double value = a.hasNonNull("value") ? a.get("value").asDouble() : null;
+                    metrics.update(id, optText(a, "date"), optText(a, "metricType"), value,
+                            optText(a, "unit"), optText(a, "note"), AGENT);
+                    return write(Map.of("ok", true, "id", id));
                 });
 
         this.tools = Map.copyOf(m);
@@ -294,6 +485,12 @@ public class AgentTools {
         return v.asText();
     }
 
+    /** 可选文本：缺失 / null 返回 null；空串原样保留为 ""（用它表达「清空备注」）。 */
+    private static String optText(JsonNode a, String field) {
+        JsonNode v = a.path(field);
+        return v.isTextual() ? v.asText() : null;
+    }
+
     private static JsonNode num(JsonNode a, String field) {
         JsonNode v = a.path(field);
         if (!v.isNumber()) {
@@ -331,6 +528,30 @@ public class AgentTools {
 
     @SuppressWarnings("unchecked")
     private static String schema(Map<String, Object> props) {
+        return schema(props, requiredNames(props, java.util.Set.of("date", "title", "topK")));
+    }
+
+    /**
+     * 显式声明必填项的 schema。
+     *
+     * <p>{@link #schema(Map)} 的约定是「除了 date/title/topK 都必填」——那对简单工具够用，
+     * 但 P7 的修改类工具大量字段是「可选，只改要改的」、而像 {@code sessionId} 又是必填，
+     * 那种约定表达不了。所以新工具一律走这个重载，required 明确列出来。
+     */
+    private static String schemaWithRequired(Map<String, Object> props, List<String> required) {
+        return schema(props, required);
+    }
+
+    private static List<String> requiredNames(Map<String, Object> props, java.util.Set<String> optional) {
+        List<String> out = new ArrayList<>();
+        for (String k : props.keySet()) {
+            if (!optional.contains(k)) out.add(k);
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String schema(Map<String, Object> props, List<String> required) {
         StringBuilder sb = new StringBuilder("{\"type\":\"object\",\"properties\":{");
         boolean first = true;
         for (Map.Entry<String, Object> e : props.entrySet()) {
@@ -341,23 +562,24 @@ public class AgentTools {
             if (v instanceof String s) {
                 sb.append(s);
             } else if (v instanceof ArrayProp ap) {
-                sb.append("{\"type\":\"array\",\"description\":\"").append(ap.desc())
+                // 拼好的 schema 片段写到临时 buffer，再整体追加 —— 不能在 append 链里把
+                // sb 自己的花括号/逗号错位（之前拼成过 "...}}},}" 这种非法 JSON）。
+                StringBuilder arr = new StringBuilder();
+                arr.append("{\"type\":\"array\",\"description\":\"").append(ap.desc())
                         .append("\",\"items\":{\"type\":\"object\",\"properties\":{");
                 boolean f2 = true;
                 for (Map.Entry<String, String> ie : ap.itemProps().entrySet()) {
-                    if (!f2) sb.append(',');
+                    if (!f2) arr.append(',');
                     f2 = false;
-                    sb.append('"').append(ie.getKey()).append("\":").append(ie.getValue());
+                    arr.append('"').append(ie.getKey()).append("\":").append(ie.getValue());
                 }
-                sb.append("}}}");
+                arr.append("}}}");
+                sb.append(arr);
             }
         }
         sb.append("},\"required\":[");
-        // 只把非可选的字段列进 required：date 在所有写入工具里都可省略（默认今天）
         boolean f3 = true;
-        for (String k : props.keySet()) {
-            // date/title 在所有写入工具里都可省略；topK 是 search_knowledge 的可选参数
-            if (k.equals("date") || k.equals("title") || k.equals("topK")) continue;
+        for (String k : required) {
             if (!f3) sb.append(',');
             f3 = false;
             sb.append('"').append(k).append('"');

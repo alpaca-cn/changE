@@ -46,9 +46,32 @@ export interface UiMessage {
   createdAt: string
 }
 
-/** 工具名 → 界面中文名。没收录的（如 search_exercises / record_workout）原样显示。 */
+/** 工具名 → 界面中文名。没收录的（以后新增的工具）原样显示。 */
 const TOOL_LABELS: Record<string, string> = {
+  // 只读
+  weekly_volume: '查本周容量',
+  recent_sessions: '查最近训练',
+  today_nutrition: '查今日饮食',
+  search_exercises: '找动作',
+  search_foods: '找食物',
+  create_food: '新建食物',
+  body_metrics: '查身体数据',
   search_knowledge: '检索知识库',
+  session_detail: '看训练明细',
+  list_meals: '看某天饮食',
+  list_body_metrics: '看身体记录',
+  // 写入（新增）
+  record_workout: '记训练',
+  record_meal: '记一餐',
+  record_body_metric: '记身体数据',
+  // 写入（修改，P7）
+  update_workout_session: '改训练信息',
+  update_workout_set: '改某一组',
+  add_workout_exercise: '追加训练动作',
+  update_meal: '改一餐',
+  update_meal_item: '改饮食条目',
+  add_meal_item: '追加饮食条目',
+  update_body_metric: '改身体数据',
 }
 
 export function toolDisplayName(name: string): string {

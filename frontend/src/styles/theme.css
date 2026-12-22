@@ -30,6 +30,45 @@
   /* 深色只出现在这里：今日页的 hero、封面类区块 */
   --hero: #161412;
 
+  /*
+   * 「晨光与铜」——2026-12-22 P7 视觉升级时补的一套环境光 / 玻璃 / 动效 token。
+   *
+   * 没改上面的核心色（主题 spec 钉着它们）：只是在暖米白底上多加了一层晨光氛围（不改黄铜色值），
+   * 让液态玻璃有东西可折射。三团极淡的光斑（铜 × 鼠尾草绿 × 玫瑰灰）只做背景，
+   * 不承载文字，所以不影响对比度。
+   */
+  --ambient-1: rgba(196, 148, 74, 0.22);
+  --ambient-2: rgba(124, 146, 118, 0.16);
+  --ambient-3: rgba(205, 152, 140, 0.15);
+
+  /* 液态玻璃：渐变底 + 高光边 + 深色折射晕。侧边栏、工具栏、卡片共用。 */
+  --liquid-bg: linear-gradient(
+    152deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(255, 255, 255, 0.54) 38%,
+    rgba(247, 241, 229, 0.58) 72%,
+    rgba(255, 253, 248, 0.7) 100%
+  );
+  --liquid-edge: rgba(255, 255, 255, 0.85);
+  --liquid-blur: 22px;
+  --liquid-sat: 175%;
+  --liquid-shadow:
+    0 20px 50px rgba(60, 48, 28, 0.12),
+    0 2px 10px rgba(60, 48, 28, 0.06);
+  --liquid-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --liquid-refract: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+
+  /* 侧栏的「呼吸」高光：一条缓慢扫过的斜向光带，只给选中态一点活气。 */
+  --sheen: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.32) 46%, rgba(255, 255, 255, 0.06) 54%, transparent 68%);
+
+  /* 动效：渐进展示的节奏。缓动取「快出慢收」的指数型，时长按层级递增。 */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --dur-slow: 420ms;
+  --dur-reveal: 720ms;
+
   /* 唯一强调色：黄铜。数值、选中、进度条都用它 */
   --accent: #b5893a;
   --accent-soft: rgba(181, 137, 58, 0.1);
@@ -116,6 +155,110 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+}
+
+/*
+ * 液态玻璃（2026-12-22 P7）。
+ *
+ * 不只是一个 backdrop-filter：分层由外到内是「渐变半透明底 → 背后模糊饱和度 →
+ * 顶部高光内阴影 → 边缘折射描边」。要有东西可折：浅色页面里靠 body 的晨光背景 +
+ * 页面里流动的光斑。
+ *
+ * 注意：**不要**把这个类加到会滚动的整页容器上（backdrop-filter 的合成代价高），
+ * 只给侧边栏、工具栏、顶栏这类固定小面积玻璃。
+ */
+.liquid {
+  border: 1px solid var(--liquid-edge) !important;
+  background: var(--liquid-bg) !important;
+  -webkit-backdrop-filter: blur(var(--liquid-blur)) saturate(var(--liquid-sat));
+  backdrop-filter: blur(var(--liquid-blur)) saturate(var(--liquid-sat));
+  box-shadow: var(--liquid-shadow), var(--liquid-highlight), var(--liquid-refract) !important;
+}
+
+/* 选中态上的缓慢高光扫过（液态玻璃的「流动」感）。 */
+.sheen {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--sheen);
+  transform: translateX(-130%);
+  animation: sheen-slide 7s var(--ease-in-out) 1.5s infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+@keyframes sheen-slide {
+  0%, 64% { transform: translateX(-130%); }
+  90%, 100% { transform: translateX(130%); }
+}
+
+/* 文字选中、焦点环、滚动条也按主题上色——默认蓝色在这里不属于这套暖色。 */
+::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--text);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-dim) 42%, transparent) transparent;
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-dim) 38%, transparent);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-dim) 62%, transparent);
+  background-clip: padding-box;
+}
+
+/* 渐进展示：路由进入时标题先浮现，内容依次上浮。容器负责 stagger，子元素只声明入场。 */
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* 渐进展示（v-reveal 指令给子元素加 .reveal.is-in）：
+   初始不可见 + 下移 14px，进入视口后错峰升起，每条错 70ms，最多到第 9 条。
+   `both` 让动画结束后的状态停在终态；不支持动画的环境由指令直接加 is-in 兜底。 */
+.reveal {
+  opacity: 0;
+  transform: translateY(14px);
+}
+/* is-in 同时是「终态」：动画用 backwards 填充（延迟期间停在下移态），结束后交还给
+   正常样式 —— 这样卡片自己的 :hover 抬升不会被 fill-forwards 的 transform:none 压住。 */
+.reveal.is-in {
+  opacity: 1;
+  transform: none;
+  animation: rise-in var(--dur-reveal) var(--ease-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 9) * 70ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .sheen::after { display: none; }
+  .reveal, .reveal.is-in { animation: none; opacity: 1; transform: none; }
 }
 
 h1, h2, h3 {

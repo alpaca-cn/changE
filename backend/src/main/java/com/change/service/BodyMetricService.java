@@ -151,6 +151,58 @@ public class BodyMetricService {
         return new Created(metric.id);
     }
 
+    // ── P7：修改已有身体数据（智能体工具用；单条 update 日志，撤销写回旧值）──
+
+    /**
+     * 改一条已有测量。{@code null} = 不动该字段；{@code note} 传空串 = 清空备注。
+     *
+     * <p>改类型时若没给单位，按新类型的默认单位重设（旧单位可能属于旧类型）；
+     * 改类型不重设会让「体重 70 斤」被记成「体脂 70」这类静默错误。
+     *
+     * @throws IllegalArgumentException 记录不存在、不是自己的、类型/数值/日期非法
+     */
+    @Transactional
+    public void update(long id, String measuredOn, String metricType, Double value,
+                       String unit, String note, String origin) {
+        BodyMetric m = metrics.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("找不到这条身体数据：" + id));
+        long userId = com.change.security.CurrentUser.requireId();
+        if (m.userId != null && m.userId != userId) {
+            throw new IllegalArgumentException("找不到这条身体数据：" + id);
+        }
+        if (measuredOn == null && metricType == null && value == null && unit == null && note == null) {
+            throw new IllegalArgumentException("至少给一个要改的字段（date / metricType / value / unit / note）");
+        }
+        Map<String, Object> before = snapshot(m);
+        boolean typeChanged = false;
+        if (measuredOn != null) {
+            m.measuredOn = parseDate(measuredOn, "measuredOn");
+        }
+        if (metricType != null) {
+            MetricType t = requireKnownType(metricType);
+            typeChanged = !t.id.equals(m.metricType);
+            m.metricType = t.id;
+        }
+        if (value != null) {
+            m.value = requireValue(value);
+        }
+        if (unit != null) {
+            m.unit = blankToNull(unit) == null ? MetricType.byId(m.metricType).defaultUnit : unit.trim();
+        } else if (typeChanged) {
+            MetricType t = MetricType.byId(m.metricType);
+            m.unit = t == null ? m.unit : t.defaultUnit;
+        }
+        if (note != null) {
+            m.note = blankToNull(note);
+        }
+        Map<String, Object> after = snapshot(m);
+        if (before.equals(after)) {
+            return;
+        }
+        metrics.saveAndFlush(m);
+        changeLog.recordUpdate("body_metric", id, before, after, origin, null);
+    }
+
     /**
      * 时间线：某类型（或全部类型）在某段日期区间里的测量，按日期升序。
      *
@@ -168,7 +220,10 @@ public class BodyMetricService {
         LocalDate toDate = parseOptionalDate(to, "to");
         int cap = limit == null ? DEFAULT_LIMIT : Math.max(1, Math.min(limit, MAX_LIMIT));
 
-        return metrics.search(metricType, fromDate, toDate, PageRequest.of(0, cap)).stream()
+        // 只看自己的：此前这里没有 user 条件，时间线会把所有人的测量混在一起
+        // （2026-12-22 给智能体加 list_body_metrics 工具时发现并修掉）。
+        long userId = com.change.security.CurrentUser.requireId();
+        return metrics.search(userId, metricType, fromDate, toDate, PageRequest.of(0, cap)).stream()
                 .map(BodyMetricService::toView)
                 .toList();
     }

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import SessionList from '../components/SessionList.vue'
 import VolumePanel from '../components/VolumePanel.vue'
 import { dailyNutrition, type DailyNutrition } from '../api/nutrition'
+import vReveal from '../directives/reveal'
 import { recentSessions, weeklyVolume, type SessionSummary, type WeeklyVolume } from '../api/training'
 // 用户提供的素材。走 Vite 的静态资源管线（不是 public/），这样文件名会带 hash，
 // 也不会被 release 资源检查漏掉。
@@ -35,6 +36,7 @@ const sessionsThisWeek = computed(() => {
     (s) => s.sessionDate >= v.weekStart && s.sessionDate <= v.weekEnd,
   ).length
 })
+
 
 const heroSub = computed(() => {
   const n = sessionsThisWeek.value
@@ -102,9 +104,9 @@ onMounted(() => {
     <div class="hero" :style="{ backgroundImage: `url(${heroImg})` }">
       <div class="scrim" />
       <div class="hero-ct">
-        <p class="eyebrow">今日</p>
-        <h2>今天你健身了吗</h2>
-        <p class="hero-sub">{{ heroSub }}</p>
+        <p class="eyebrow hero-anim hero-anim-1">今日</p>
+        <h2 class="hero-title hero-anim hero-anim-2">今天你健身了吗</h2>
+        <p class="hero-sub hero-anim hero-anim-3">{{ heroSub }}</p>
       </div>
       <button class="hero-cta" @click="router.push('/training')">开始训练</button>
     </div>
@@ -113,7 +115,7 @@ onMounted(() => {
       概览带：两张卡**压在 hero 下沿上**（负外边距），像贴在照片上。
       这是参考图里那种「卡片浮在画面上」的做法——单纯往下排会变成一条条列表。
     -->
-    <div class="band">
+    <div class="band" v-reveal>
       <div class="card overview glass">
         <div class="card-head">
           <span class="caps">本周进度</span>
@@ -184,10 +186,15 @@ onMounted(() => {
     <!--
       设计文档「两处刻意的界面设计」第 1 条：**「本周容量」放首页最显眼位置**。
       「腹/核心本周 0 组」这类提醒，只有让人躲不掉才有用。所以它排在最近训练之前。
+      v-reveal 挂在各自的舞台容器上：滚到哪，哪一块才依次升起。
     -->
-    <VolumePanel :volume="volume" :error="volumeError" />
+    <div class="stage-block" v-reveal>
+      <VolumePanel :volume="volume" :error="volumeError" />
+    </div>
 
-    <SessionList :sessions="sessions" :error="sessionsError" />
+    <div class="stage-block" v-reveal>
+      <SessionList :sessions="sessions" :error="sessionsError" />
+    </div>
   </section>
 </template>
 
@@ -207,6 +214,12 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  /* 慢速推近：照片从 1.06 倍缓缓落到 1 倍，像镜头刚停稳（只在进入时一次） */
+  animation: hero-settle 1.4s var(--ease-out) both;
+}
+@keyframes hero-settle {
+  from { opacity: 0; transform: translateY(10px) scale(0.992); }
+  to { opacity: 1; transform: none; }
 }
 
 /* 左深右透：文字压在左边，照片的主体留在右边 */
@@ -239,6 +252,18 @@ onMounted(() => {
 
 .hero-sub { margin: 10px 0 0; font-size: 12px; color: rgba(244, 242, 237, 0.62); }
 
+/* 渐进展示：hero 内三行（日期眉标 → 标题 → 状态副文）依次上浮，间隔 110ms。
+   backwards 填充：延迟期间停在起始态，结束后交还给正常样式（不压后续 hover）。 */
+.hero-anim {
+  animation: hero-line-rise 0.8s var(--ease-out) backwards;
+}
+.hero-anim-1 { animation-delay: 0.08s; }
+.hero-anim-2 { animation-delay: 0.2s; }
+.hero-anim-3 { animation-delay: 0.34s; }
+@keyframes hero-line-rise {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
 /* 主按钮压在 hero 右下角：它是这一页唯一的动作 */
 .hero-cta {
   position: absolute;
@@ -340,9 +365,29 @@ onMounted(() => {
 
 .err { color: var(--danger); }
 
+/* 概览卡里的数字、圆环与条目给一点呼应：进入后环形描边从 0 画起 */
+.ring circle:nth-child(2) {
+  animation: ring-draw 1.2s var(--ease-out) 0.45s both;
+}
+@keyframes ring-draw {
+  from { stroke-dashoffset: 257.6; }
+  to { stroke-dashoffset: 0; }
+}
+
+.stage-block { margin-top: 0; }
+
 /* 窄屏：概览带改成单列，负外边距也要收一收，否则卡片会盖住 hero 的字 */
 @media (max-width: 760px) {
   .band { grid-template-columns: 1fr; margin: -40px var(--gap-sm) 0; }
   .hero-ct { padding-bottom: 72px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero, .hero-anim, .ring circle:nth-child(2) {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
+  }
 }
 </style>

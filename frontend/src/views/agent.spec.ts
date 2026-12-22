@@ -335,7 +335,7 @@ describe('智能体对话页 · 首屏与连接', () => {
     expect(w.find('.msg.user').text()).toContain('这周练得怎么样')
     const ai = w.find('.msg.assistant')
     expect(ai.find('.text').text()).toContain('本周练了 3 次。')
-    expect(ai.find('.tool-chip').text()).toContain('search_exercises')
+    expect(ai.find('.tool-chip').text()).toContain('找动作')
     expect(ai.find('.tool-chip').text()).toContain('已调用')
     expect(ai.find('.refs').text()).toContain('参考来源')
     expect(ai.find('.ref-file').text()).toBe('训练笔记.txt')
@@ -622,13 +622,13 @@ describe('智能体对话页 · 流式对话', () => {
     expect(chip.text()).toBe('检索知识库 · 失败：知识库暂时不可用')
     expect(chip.classes()).toContain('tool-error')
 
-    // 未映射的工具名原样显示
+    // 已收录的工具名显示中文（P7 起全部工具都有中文名）
     ws.emit({ type: 'tool', name: 'record_workout', args: {} })
     await flushPromises()
-    expect(w.findAll('.tool-chip')[1].text()).toBe('record_workout · 执行中…')
+    expect(w.findAll('.tool-chip')[1].text()).toBe('记训练 · 执行中…')
     ws.emit({ type: 'tool_result', name: 'record_workout' })
     await flushPromises()
-    expect(w.findAll('.tool-chip')[1].text()).toBe('record_workout · 完成')
+    expect(w.findAll('.tool-chip')[1].text()).toBe('记训练 · 完成')
 
     // 没有 tool_result 就 done（例如被停止/服务端简化）：运行中的 chip 收尾为完成，不卡在「执行中…」
     ws.emit({ type: 'tool', name: 'search_knowledge', args: {} })
@@ -1572,7 +1572,13 @@ describe('智能体对话页 · 模型未配置', () => {
 describe('对话辅助函数', () => {
   it('工具名映射与状态文案', () => {
     expect(toolDisplayName('search_knowledge')).toBe('检索知识库')
-    expect(toolDisplayName('record_workout')).toBe('record_workout')
+    expect(toolDisplayName('record_workout')).toBe('记训练')
+  // 2026-12-22：P7 的修改类工具也都有中文名；未收录的才原样显示
+  expect(toolDisplayName('update_workout_set')).toBe('改某一组')
+  expect(toolDisplayName('update_meal_item')).toBe('改饮食条目')
+  expect(toolDisplayName('update_body_metric')).toBe('改身体数据')
+  expect(toolDisplayName('list_meals')).toBe('看某天饮食')
+  expect(toolDisplayName('some_future_tool')).toBe('some_future_tool')
     expect(toolStatusText({ id: '1', name: 'search_knowledge', status: 'running' })).toBe(
       '检索知识库 · 执行中…',
     )

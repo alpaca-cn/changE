@@ -44,6 +44,31 @@ export interface AuthResult {
  *
  * @return 新的 access；失败时 null（调用方据此跳登录页）
  */
+/**
+ * 用 refresh cookie 换一份完整登录态（access + user）。
+ *
+ * 与 {@link refreshAccess} 分开：后者给 401 重试路径用（只要 access），
+ * 这里给启动恢复用 —— 需要 user 才知道「我是谁」，而 refresh 的响应本来就有它。
+ */
+export async function refreshSession(): Promise<AuthResult | null> {
+  try {
+    const res = await fetch('/api/auth/refresh', {
+      method: 'POST',
+      credentials: 'same-origin',
+    })
+    if (!res.ok) {
+      accessToken = null
+      return null
+    }
+    const body = (await res.json()) as AuthResult
+    accessToken = body.accessToken
+    return body
+  } catch {
+    accessToken = null
+    return null
+  }
+}
+
 export async function refreshAccess(): Promise<string | null> {
   // 并发合并：已经在刷新了就直接等那一次
   if (refreshing !== null) {

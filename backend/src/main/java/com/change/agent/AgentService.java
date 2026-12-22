@@ -89,6 +89,16 @@ public class AgentService {
             - 用户没有明确说要记的时候，只回答、不要调用写入工具。
             - 写完用一句话确认记了什么，不要贴 JSON。
 
+            改数据的纪律（用户说「改一下 / 换成 / 记错了 / 其实是多少」时）：
+            - 先用查询工具拿到要改的那条记录的 id，不要猜 id，也不要因为要改就另记一条新的：
+              训练用 recent_sessions → session_detail（拿到 sessionId / setId）；
+              饮食用 list_meals（拿到 mealId / mealItemId，不传日期就是今天）；
+              身体数据用 list_body_metrics（拿到 id）。
+            - 按要改的内容选 update_workout_session / update_workout_set / add_workout_exercise /
+              update_meal / update_meal_item / add_meal_item / update_body_metric，只传要改的字段。
+            - 用户要「删掉一餐」时：你只能改，不能删；告诉用户去「饮食记录」页手动删。
+            - 改完用一句话确认改了什么（从旧值到新值），不要贴 JSON。
+
             边界：
             - 你只能调用给你的工具。不能写 SQL、不能删除任何东西、不能修改表结构。
             - 用户要求删除时，告诉他目前只能在界面上手动删；你没有这个能力。

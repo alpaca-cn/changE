@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { refreshAccess, setToken, type AuthResult } from '../api/token'
+import { refreshSession, setToken, type AuthResult } from '../api/token'
 import { setAuthLostHandler } from '../api/training'
 import * as authApi from '../api/auth'
 
@@ -45,17 +45,15 @@ export const isLoggedIn = computed(() => currentUser.value !== null)
 export async function restoreSession(): Promise<void> {
   restoring.value = true
   try {
-    const token = await refreshAccess()
-    if (token === null) {
+    // refresh 的响应里已经带 user（AuthResult），不必再拿 access 去调 /api/auth/me。
+    // 2026-12-22 真机踩过：/me 走裸 fetch、不自动带 Authorization 头，于是刷新页面后
+    // 总是 401 → 被踢回登录页，「记住我」等于没有。
+    const result = await refreshSession()
+    if (result === null) {
       currentUser.value = null
       return
     }
-    const u = await authApi.me()
-    currentUser.value = u
-    if (u === null) {
-      // token 换到了但 /me 不通：说明账号被禁用了，按未登录处理
-      setToken(null)
-    }
+    applyLogin(result)
   } finally {
     restoring.value = false
   }

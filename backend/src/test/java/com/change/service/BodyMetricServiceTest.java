@@ -303,8 +303,9 @@ class BodyMetricServiceTest extends com.change.security.LoggedInTestBase {
         for (int i = 0; i <= 1000; i++) {
             rows.add(new Object[]{firstDay.plusDays(i).toString(), "zz_limit_probe", 1.0});
         }
-        jdbc.batchUpdate("INSERT INTO body_metric(measured_on, metric_type, value, unit) "
-                + "VALUES (?, ?, ?, 'kg')", rows);
+        // timeline 现在只读当前用户的（2026-12-22 起），批量造的数据必须带 user_id
+        jdbc.batchUpdate("INSERT INTO body_metric(measured_on, metric_type, value, unit, user_id) "
+                + "VALUES (?, ?, ?, 'kg', " + testUser.id + ")", rows);
 
         assertThat(BodyMetricService.DEFAULT_LIMIT).isEqualTo(200);
         assertThat(BodyMetricService.MAX_LIMIT).isEqualTo(1000);

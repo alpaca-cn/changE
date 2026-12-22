@@ -1,34 +1,95 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import AppSidebar from './components/AppSidebar.vue'
 import AppToolbar from './components/AppToolbar.vue'
+import AmbientBackdrop from './components/AmbientBackdrop.vue'
 
 /**
- * 应用外壳：侧边栏 + 工具条 + 路由视图。
+ * 应用外壳：环境光背景 + 液态玻璃侧栏 + 玻璃工具条 + 路由视图。
  *
- * ## 2026-12-11：启动门删除
+ * ## 2026-12-22 P7：渐进展示
  *
- * 桌面版有一个 `StartupGate`：后端是本机子进程，首次启动要 12 秒导入动作库，
- * 那期间得挡住业务页，否则用户看到一屏红字。Web 版没有这个问题 ——
- * 后端常驻在服务器上，打开页面时它早就在跑。
+ * RouterView 用 v-slot 包一层带 key 的过渡容器：切页时旧页快速淡出、新页的
+ * 标题与内容逐层上浮（各页面内部再用 v-reveal 做逐条错峰）。首屏没有「从别页
+ * 滑入」——直接以进入动画出现。
  *
  * 认证门（未登录跳 `/login`）由路由守卫负责，不在这里。
+ *
+ * ## 2026-12-22：登录/注册页独立于主界面
+ *
+ * `meta.public` 的路由（登录/注册/重置密码）不渲染侧边栏、工具条与环境光，
+ * 只有 AuthView 自己的整页品牌舞台；登录成功后路由跳到 `/today`，外壳才出现。
  */
+
+const route = useRoute()
+const standalone = computed(() => route.meta.public === true)
 </script>
 
 <template>
-  <div class="shell">
+  <!-- 认证页：独立整页，不带任何外壳 -->
+  <RouterView v-if="standalone" />
+
+  <div v-else class="shell">
+    <AmbientBackdrop />
     <AppSidebar />
     <div class="main">
       <AppToolbar />
       <main class="workspace">
-        <RouterView />
+        <RouterView v-slot="{ Component }">
+          <Transition name="page" mode="out-in">
+            <div :key="route.path" class="page-host">
+              <component :is="Component" />
+            </div>
+          </Transition>
+        </RouterView>
       </main>
     </div>
   </div>
 </template>
 
 <style scoped>
-.shell { display: flex; height: 100%; }
-.main { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
-.workspace { flex: 1 1 auto; overflow-y: auto; }
+.shell {
+  position: relative;
+  display: flex;
+  height: 100%;
+  isolation: isolate;
+}
+.main {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
+  z-index: 1;
+}
+.workspace {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-behavior: smooth;
+}
+.page-host { min-height: 100%; }
+
+/* 页面切换：旧页 140ms 淡出下沉，新页 320ms 上浮。
+   用 mode="out-in" 避免两页叠在一起的高度跳变。 */
+.page-enter-active {
+  transition: opacity 320ms var(--ease-out), transform 320ms var(--ease-out);
+}
+.page-leave-active {
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+.page-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-active, .page-leave-active { transition: none; }
+  .page-enter-from, .page-leave-to { opacity: 1; transform: none; }
+}
 </style>

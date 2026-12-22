@@ -145,13 +145,13 @@ public class WorkoutService {
             se.orderIndex = i;
             se.note = ei.note();
             se.supersetGroup = ei.supersetGroup();
-            sessionExercises.save(se);
+            sessionExercises.saveAndFlush(se);
             changeLog.recordInsert("session_exercise", se.id, sessionExerciseSnapshot(se), origin, null);
             exerciseCount++;
 
             for (int j = 0; j < ei.sets().size(); j++) {
                 WorkoutSet ws = toSet(se.id, j, ei.sets().get(j));
-                sets.save(ws);
+                sets.saveAndFlush(ws);
                 changeLog.recordInsert("workout_set", ws.id, setSnapshot(ws), origin, null);
                 setCount++;
             }
@@ -170,6 +170,146 @@ public class WorkoutService {
         cache.invalidatePrefix(ProgressService.CACHE_PREFIX);
 
         return new Result(session.id, exerciseCount, setCount);
+    }
+
+    // ── P7：修改已有训练（智能体工具用；每个方法只写一条变更日志，撤销可整步回退）──
+
+    /**
+     * 改一次训练的基本信息：标题、备注、日期、主观状态。
+     *
+     * <p>{@code null} = 不动该字段；空串 = 清空（标题/备注/主观状态可空）。日期改到另一天会
+     * 让周容量与进步曲线变化，所以写完要清 progress 缓存（与 recordSession 同一落点逻辑）。
+     * 什么都没变时不写日志——撤销历史里不该出现「改了但没变」的空记录。
+     *
+     * @throws IllegalArgumentException 训练不存在、不是自己的、日期为空
+     */
+    @Transactional
+    public void updateSession(long sessionId, String title, String note, String perceivedState,
+                              LocalDate sessionDate, String origin) {
+        WorkoutSession s = ownedSession(sessionId);
+        Map<String, Object> before = sessionSnapshot(s);
+        if (title != null) {
+            s.title = blankToNull(title);
+        }
+        if (note != null) {
+            s.note = blankToNull(note);
+        }
+        if (perceivedState != null) {
+            s.perceivedState = blankToNull(perceivedState);
+        }
+        if (sessionDate != null) {
+            s.sessionDate = sessionDate;
+        }
+        Map<String, Object> after = sessionSnapshot(s);
+        if (before.equals(after)) {
+            return;
+        }
+        sessions.saveAndFlush(s);
+        changeLog.recordUpdate("workout_session", sessionId, before, after, origin, null);
+        cache.invalidatePrefix(ProgressService.CACHE_PREFIX);
+    }
+
+    /**
+     * 改某一组：重量 / 次数 / 是否完成 / 持续秒数。{@code null} = 不动该字段。
+     *
+     * <p>数值范围在 Java 侧先拦（与库里 CHECK 同一口径），报错是中文可读的而不是
+     * SQL 约束名。改完清 progress 缓存。
+     *
+     * @throws IllegalArgumentException 组不存在、不属于当前用户、数值非法
+     */
+    @Transactional
+    public void updateSet(long setId, Double weight, Integer repetitions, Boolean completed,
+                          Integer durationSeconds, String origin) {
+        WorkoutSet ws = sets.findById(setId)
+                .orElseThrow(() -> new IllegalArgumentException("找不到这一组：" + setId));
+        SessionExercise se = sessionExercises.findById(ws.sessionExerciseId)
+                .orElseThrow(() -> new IllegalArgumentException("这一组挂在一个不存在的动作上：" + setId));
+        ownedSession(se.sessionId);
+
+        if (weight != null && (!Double.isFinite(weight) || weight < 0)) {
+            throw new IllegalArgumentException("重量必须是不小于 0 的有限数值：" + weight);
+        }
+        if (repetitions != null && repetitions < 0) {
+            throw new IllegalArgumentException("次数不能为负：" + repetitions);
+        }
+        if (durationSeconds != null && durationSeconds <= 0) {
+            throw new IllegalArgumentException("持续秒数必须大于 0：" + durationSeconds);
+        }
+
+        Map<String, Object> before = setSnapshot(ws);
+        if (weight != null) {
+            ws.weight = weight;
+        }
+        if (repetitions != null) {
+            ws.repetitions = repetitions;
+        }
+        if (completed != null) {
+            ws.completed = completed;
+        }
+        if (durationSeconds != null) {
+            ws.durationSeconds = durationSeconds;
+        }
+        Map<String, Object> after = setSnapshot(ws);
+        if (before.equals(after)) {
+            return;
+        }
+        sets.saveAndFlush(ws);
+        changeLog.recordUpdate("workout_set", setId, before, after, origin, null);
+        cache.invalidatePrefix(ProgressService.CACHE_PREFIX);
+    }
+
+    /**
+     * 给已有的一次训练追加一个动作（带若干组）。
+     *
+     * <p>排位次取「当前最后一个动作的 orderIndex + 1」——(session_id, order_index)
+     * 上有唯一索引，重排或复用旧位次会撞唯一键。
+     *
+     * @return 追加的组数
+     */
+    @Transactional
+    public int addExercise(long sessionId, long exerciseId, String note, List<SetInput> inputSets,
+                           String origin) {
+        ownedSession(sessionId);
+        if (inputSets == null || inputSets.isEmpty()) {
+            throw new IllegalArgumentException("这个动作至少要有一组（sets）");
+        }
+        if (exerciseId <= 0 || !exercises.existsById(exerciseId)) {
+            throw new IllegalArgumentException("找不到动作：" + exerciseId + "（先用 search_exercises 查）");
+        }
+        List<SessionExercise> existing = sessionExercises.findBySessionIdOrderByOrderIndexAsc(sessionId);
+        int nextOrder = existing.isEmpty() ? 0 : existing.get(existing.size() - 1).orderIndex + 1;
+
+        SessionExercise se = new SessionExercise();
+        se.sessionId = sessionId;
+        se.exerciseId = exerciseId;
+        se.orderIndex = nextOrder;
+        se.note = blankToNull(note);
+        sessionExercises.saveAndFlush(se);
+        changeLog.recordInsert("session_exercise", se.id, sessionExerciseSnapshot(se), origin, null);
+
+        int index = 0;
+        for (SetInput in : inputSets) {
+            WorkoutSet ws = toSet(se.id, index++, in);
+            sets.saveAndFlush(ws);
+            changeLog.recordInsert("workout_set", ws.id, setSnapshot(ws), origin, null);
+        }
+        cache.invalidatePrefix(ProgressService.CACHE_PREFIX);
+        return inputSets.size();
+    }
+
+    /** 取一次训练并核对归属；别人的训练一律当作不存在（与 sessionDetail 的 404 口径一致）。 */
+    private WorkoutSession ownedSession(long sessionId) {
+        WorkoutSession s = sessions.findById(sessionId)
+                .orElseThrow(() -> new IllegalArgumentException("找不到这次训练：" + sessionId));
+        long userId = com.change.security.CurrentUser.requireId();
+        if (s.userId != null && s.userId != userId) {
+            throw new IllegalArgumentException("找不到这次训练：" + sessionId);
+        }
+        return s;
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
     }
 
     /**
