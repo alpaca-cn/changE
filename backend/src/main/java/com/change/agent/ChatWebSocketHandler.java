@@ -19,6 +19,7 @@ import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorato
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -71,6 +72,12 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     /** 发送超时（毫秒）与缓冲上限：慢客户端不能无限阻塞生成线程。 */
     private static final int SEND_TIME_LIMIT_MS = 10_000;
     private static final int SEND_BUFFER_LIMIT = 256 * 1024;
+    /**
+     * 单条 chat 帧的字节上限。默认 Tomcat 的 WebSocket 文本缓冲只有 8 KB ——
+     * 一张 1024px 的 JPEG 转 base64 就 150 KB，附件更是上 MB，所以必须同时调大
+     * 容器缓冲（见 {@link AgentWebSocketConfig}）与这里的守卫。
+     */
+    public static final int MAX_CHAT_FRAME_BYTES = 12 * 1024 * 1024;
 
     private final AgentChatService chat;
     private final ObjectMapper json;
@@ -124,6 +131,16 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             closeQuietly(session, CloseStatus.POLICY_VIOLATION);
             return;
         }
+        // P8：默认 Tomcat 的 WebSocket 文本缓冲只有 8 KB，而 chat 帧里可能带图片/文件附件
+        // （base64）。在这里把这一条连接的文本上限调到 24 MB，再交给服务端处理器；
+        // 用会话级 API 而不是 ServletServerContainerFactoryBean，是因为测试里的 MockMvc
+        // 没有真实的 ServerContainer，全局 bean 会让整个测试上下文起不来。
+        try {
+            session.setTextMessageSizeLimit(MAX_CHAT_FRAME_BYTES * 2);
+            session.setBinaryMessageSizeLimit(1024 * 1024);
+        } catch (RuntimeException e) {
+            log.debug("调大 WebSocket 文本缓冲失败（容器不支持则忽略）：{}", e.getMessage());
+        }
         connections.put(session.getId(), new Connection(session, userId));
         log.info("智能体 WebSocket 已连接：userId={}, session={}", userId, session.getId());
     }
@@ -132,6 +149,11 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         Connection conn = connections.get(session.getId());
         if (conn == null) {
+            return;
+        }
+        if (message.getPayloadLength() > MAX_CHAT_FRAME_BYTES) {
+            // 附件以 base64 随 chat 帧进来；超限时给一句可读的话，而不是让容器直接断开连接。
+            sendEvent(conn, errorEvent("这条消息太大了（文件合计不能超过约 6 MB），请换小一点的文件", null));
             return;
         }
         JsonNode root;
@@ -192,6 +214,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 ? root.get("message").asText() : "";
         String imageDataUrl = root.hasNonNull("imageDataUrl") && root.get("imageDataUrl").isTextual()
                 ? root.get("imageDataUrl").asText() : null;
+        boolean webSearch = root.path("webSearch").asBoolean(false);
+        List<AgentAttachment> attachments = parseAttachments(root.get("attachments"));
         Long sessionId = null;
         JsonNode sidNode = root.get("sessionId");
         if (sidNode != null && !sidNode.isNull()) {
@@ -206,15 +230,19 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             sendEvent(conn, errorEvent("上一条还在生成中，请先停止或等它完成", null));
             return;
         }
-        if (message.isBlank() && (imageDataUrl == null || imageDataUrl.isBlank())) {
-            sendEvent(conn, errorEvent("说点什么，或者发张图", null));
+        if (message.isBlank() && (imageDataUrl == null || imageDataUrl.isBlank())
+                && (attachments == null || attachments.isEmpty())) {
+            sendEvent(conn, errorEvent("说点什么，或者发张图片/文件", null));
             return;
         }
         Generation g = new Generation(UUID.randomUUID().toString());
         conn.active = g;
         final Long finalSessionId = sessionId;
+        final List<AgentAttachment> finalAttachments = attachments == null ? List.of() : attachments;
+        final boolean finalWebSearch = webSearch;
         try {
-            executor.execute(() -> runGeneration(conn, g, finalSessionId, message, imageDataUrl));
+            executor.execute(() -> runGeneration(conn, g, finalSessionId, message, imageDataUrl,
+                    finalWebSearch, finalAttachments));
         } catch (RejectedExecutionException e) {
             clearActive(conn, g);
             sendEvent(conn, errorEvent("当前对话太多了，请稍后再试", g.id));
@@ -223,7 +251,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
 
     /** 在工作线程里跑一次生成；SecurityContext 只在这个线程/本次任务内有效。 */
     private void runGeneration(Connection conn, Generation g, Long sessionId, String message,
-                               String imageDataUrl) {
+                               String imageDataUrl, boolean webSearch, List<AgentAttachment> attachments) {
         AppUser user = users.findById(conn.userId).orElse(null);
         if (user == null || !user.enabled) {
             clearActive(conn, g);
@@ -234,7 +262,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 new UsernamePasswordAuthenticationToken(user, null,
                         List.of(new SimpleGrantedAuthority("ROLE_" + user.role))));
         try {
-            chat.chat(conn.userId, sessionId, message, imageDataUrl, g.id, new AgentChatService.Sink() {
+            chat.chat(conn.userId, sessionId, message, imageDataUrl, webSearch, attachments, g.id,
+                    new AgentChatService.Sink() {
                 @Override
                 public void send(Map<String, Object> event) {
                     Object t = event.get("type");
@@ -259,6 +288,29 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             SecurityContextHolder.clearContext();
             clearActive(conn, g);
         }
+    }
+
+    /**
+     * 解析 chat 帧里的 {@code attachments}：{@code [{name, mime, dataUrl}, ...]}。
+     * 形状不对的条目直接丢掉（服务层会按数量/大小/类型再校验一次）。
+     */
+    private static List<AgentAttachment> parseAttachments(JsonNode node) {
+        if (node == null || !node.isArray() || node.isEmpty()) {
+            return List.of();
+        }
+        List<AgentAttachment> out = new ArrayList<>();
+        for (JsonNode n : node) {
+            if (!n.isObject()) {
+                continue;
+            }
+            String name = n.path("name").asText("");
+            String mime = n.path("mime").asText("");
+            String dataUrl = n.path("dataUrl").asText("");
+            if (!name.isBlank() && !dataUrl.isBlank()) {
+                out.add(new AgentAttachment(name, mime, dataUrl));
+            }
+        }
+        return out;
     }
 
     private static void clearActive(Connection conn, Generation g) {

@@ -89,6 +89,10 @@ class AgentChatServiceTest extends LoggedInTestBase {
     private FakeLlm llm;
     private AgentChatService service;
 
+    /** P8：图片转写替身（不联网）；文档仍走真 Tika/POI。 */
+    @Autowired com.change.kb.parse.TikaDocumentExtractor tikaForAttachments;
+    private AttachmentExtractor attachments;
+
     @BeforeEach
     void setUp() {
         jdbc.update("DELETE FROM chat_message");
@@ -100,7 +104,8 @@ class AgentChatServiceTest extends LoggedInTestBase {
         store = new AgentSettingsStore(dir.toString(), json);
         store.update("https://example.invalid/v1", "test-model", "k");
         llm = new FakeLlm();
-        service = new AgentChatService(tools, llm, store, jdbc, orm, json);
+        attachments = new AttachmentExtractor(tikaForAttachments, json, (bytes, mime, name) -> "图片转写：" + name + " 鸡胸肉 200 克");
+        service = new AgentChatService(tools, llm, store, jdbc, orm, json, attachments);
     }
 
     @AfterEach
@@ -357,6 +362,106 @@ class AgentChatServiceTest extends LoggedInTestBase {
         assertThat(assistant.toolCalls()).hasSize(6);
     }
 
+    // ── P8：联网开关 / 文件附件 ────────────────────────────────
+
+    @Test
+    void 联网开关关闭时_web_search_不下发给模型_模型硬调也被拒并喂回错误() {
+        // 模型硬要调 web_search：开关关闭 → 工具不在 specs 里，执行层也拒绝（不会产生搜索请求）
+        llm.then(Step.tools("", new LlmClient.ToolCall("w1", "web_search", "{\"query\":\"今天新闻\"}")));
+        llm.then(Step.text("现在没有开启联网搜索。"));
+
+        Recorder rec = new Recorder();
+        service.chat(testUser.id, null, "今天有什么新闻", null, "g-net-off", rec);
+
+        assertThat(llm.toolNames.get(0)).doesNotContain("web_search");
+        assertThat(rec.all("tool")).hasSize(1);
+        assertThat((String) rec.first("tool_result").get("error")).contains("联网搜索没有开启");
+        Map<String, Object> done = rec.first("done");
+        assertThat((List<?>) done.get("tools")).isEmpty();
+        // 喂回模型的 tool 结果是错误 JSON，而不是搜索结果
+        List<LlmClient.Turn> second = llm.seen.get(1);
+        assertThat(second).anyMatch(t -> "tool".equals(t.role()) && t.content() != null
+                && t.content().contains("联网搜索没有开启") && !t.content().contains("summary"));
+    }
+
+    @Test
+    void 联网开关打开时_web_search_下发给模型并可执行_工具事件带命中数() {
+        // 用桩服务替换 DashScope：返回固定摘要与两条来源（测试不联网）
+        // 这里只验证「开关打开 → specs 含 web_search」，执行由 AgentToolsTest 的桩覆盖
+        llm.then(Step.text("好的，我来看看。"));
+
+        Recorder rec = new Recorder();
+        service.chat(testUser.id, null, "今天有什么新闻", null, true, List.of(), "g-net-on", rec);
+
+        assertThat(llm.toolNames.get(0)).contains("web_search");
+        assertThat(rec.types()).containsExactly("start", "delta", "done");
+    }
+
+    @Test
+    void 带文件的消息_文件文字被抽出来挂在本轮_user_turn_上_只发文件也能发() {
+        String pdf = java.util.Base64.getEncoder().encodeToString(
+                "训练计划：周一练胸，卧推 60 公斤 4 组 8 次。".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        AgentAttachment f = new AgentAttachment("计划.txt", "text/plain",
+                "data:text/plain;base64," + pdf);
+        llm.then(Step.text("我看过你的计划了。"));
+
+        Recorder rec = new Recorder();
+        service.chat(testUser.id, null, "", null, false, List.of(f), "g-file", rec);
+
+        assertThat(rec.types()).as("事件：" + rec.events).containsExactly("start", "delta", "done");
+        Map<String, Object> start = rec.first("start");
+        long sid = (Long) start.get("sessionId");
+        AgentChatService.MessageView userMsg = service.messages(testUser.id, sid, 1, 50).items().get(0);
+        assertThat(userMsg.content()).contains("（文件：计划.txt）");
+
+        // 模型本轮看到的 user turn 里带着文件内容与边界标记，且没有 web_search
+        List<LlmClient.Turn> turns = llm.seen.get(0);
+        String userText = turns.get(turns.size() - 1).content();
+        assertThat(userText).contains("【用户上传的文件：「计划.txt」").contains("周一练胸").contains("【文件「计划.txt」内容结束】");
+        assertThat(llm.toolNames.get(0)).doesNotContain("web_search");
+
+        // 下一轮（不带附件）：历史里只有标注，不带上一轮的文件正文
+        llm.then(Step.text("好的。"));
+        Recorder rec2 = new Recorder();
+        service.chat(testUser.id, sid, "那周二练什么", null, "g-file-2", rec2);
+        List<LlmClient.Turn> secondTurns = llm.seen.get(1);
+        // 第二轮：历史里的 user 消息（标注了附件名）还在，且用户新问题在；上一轮文件正文没有被再次带上
+        // （buildTurns 对历史 user 行只放 content 文本，附件正文只在当前轮的 user turn 上）
+        assertThat(secondTurns).anyMatch(t -> "user".equals(t.role()) && t.content() != null
+                && t.content().contains("（文件：计划.txt）"));
+        assertThat(secondTurns).anyMatch(t -> "user".equals(t.role()) && t.content() != null
+                && t.content().equals("那周二练什么"));
+        assertThat(secondTurns).noneMatch(t -> t.content() != null && t.content().contains("周一练胸"));
+    }
+
+    @Test
+    void 附件读取失败时_直接_error_不建会话不落消息() {
+        AgentAttachment bad = new AgentAttachment("病毒.exe", "application/octet-stream",
+                "data:application/octet-stream;base64,AAAA");
+        Recorder rec = new Recorder();
+        service.chat(testUser.id, null, "看看这个", null, false, List.of(bad), "g-bad", rec);
+
+        assertThat(rec.types()).containsExactly("error");
+        assertThat((String) rec.first("error").get("message")).contains("暂不支持").contains("exe");
+        assertThat(service.listSessions(testUser.id)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM chat_message", Integer.class)).isZero();
+    }
+
+    @Test
+    void 图片附件由视觉模型转成文字后给主模型_纯图片也能发() {
+        // 1×1 PNG（真实 PNG 字节，走图片分支 → 附件替身转写）
+        byte[] png = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52};
+        String b64 = java.util.Base64.getEncoder().encodeToString(png);
+        AgentAttachment img = new AgentAttachment("午餐.png", "image/png", "data:image/png;base64," + b64);
+        llm.then(Step.text("看到你的午餐了。"));
+
+        Recorder rec = new Recorder();
+        service.chat(testUser.id, null, "", null, false, List.of(img), "g-img", rec);
+        assertThat(rec.types()).containsExactly("start", "delta", "done");
+        List<LlmClient.Turn> turns = llm.seen.get(0);
+        assertThat(turns.get(turns.size() - 1).content()).contains("图片转写：午餐.png").contains("鸡胸肉 200 克");
+    }
+
     // ── 会话管理 / 隔离 ────────────────────────────────────────
 
     @Test
@@ -499,6 +604,8 @@ class AgentChatServiceTest extends LoggedInTestBase {
         final Deque<Step> script = new ArrayDeque<>();
         /** 每次 stream 调用时看到的完整 turns 快照。 */
         final List<List<Turn>> seen = new ArrayList<>();
+        /** 每次 stream 调用时下发给模型的工具名（断言联网开关用）。 */
+        final List<List<String>> toolNames = new ArrayList<>();
 
         FakeLlm then(Step s) {
             script.add(s);
@@ -514,6 +621,7 @@ class AgentChatServiceTest extends LoggedInTestBase {
         public Reply stream(AgentSettingsStore.Settings settings, List<Turn> turns,
                             List<ToolSpec> tools, StreamSink sink) {
             seen.add(List.copyOf(turns));
+            toolNames.add(tools.stream().map(ToolSpec::name).toList());
             Step step = script.poll();
             if (step == null) {
                 throw new IllegalStateException("假模型没有更多回复了");

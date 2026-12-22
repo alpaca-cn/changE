@@ -34,6 +34,8 @@ export interface UiMessage {
   content: string
   /** 用户本轮附带的图片（data URL）。后端历史不保存图片，刷新后会消失。 */
   image?: string
+  /** P8：用户本轮附带的文件（只用于本地气泡显示文件名；后端历史只保留文字标注）。 */
+  attachments?: { name: string; kind: 'image' | 'file' }[]
   tools: UiToolEvent[]
   references: AgentReference[]
   elapsedMs?: number
@@ -57,6 +59,7 @@ const TOOL_LABELS: Record<string, string> = {
   create_food: '新建食物',
   body_metrics: '查身体数据',
   search_knowledge: '检索知识库',
+  web_search: '联网搜索',
   session_detail: '看训练明细',
   list_meals: '看某天饮食',
   list_body_metrics: '看身体记录',
@@ -160,8 +163,8 @@ export function isReferenceLong(text: string, max: number = REF_SNIPPET_MAX): bo
  * 新会话的乐观标题，与后端 `AgentChatService.titleFrom` 保持同一口径：
  * 折叠空白；纯图片 →「图片对话」；超过 30 字截断加省略号。
  */
-export function titleFromMessage(text: string, hasImage = false): string {
+export function titleFromMessage(text: string, hasImage = false, hasFiles = false): string {
   const clean = (text ?? '').replace(/\s+/g, ' ').trim()
-  if (clean === '') return hasImage ? '图片对话' : '新对话'
+  if (clean === '') return hasImage ? '图片对话' : hasFiles ? '文件对话' : '新对话'
   return clean.length > 30 ? `${clean.slice(0, 30)}…` : clean
 }

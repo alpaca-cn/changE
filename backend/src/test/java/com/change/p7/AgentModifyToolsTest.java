@@ -1,9 +1,7 @@
 package com.change.p7;
 
-import com.change.agent.AgentService;
 import com.change.agent.AgentTools;
 import com.change.domain.AppUser;
-import com.change.service.ChangeLogService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -28,8 +26,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * P7：用户一句话让智能体改已有记录。
  *
- * <p>测的是「查询明细拿 id → update_* 改 → 写 agent 变更日志 → undoLast 还原」这条链，
- * 以及归属隔离（改不到别人的记录）。不依赖真模型。
+ * <p>测的是「查询明细拿 id → update_* 改 → 写 agent 变更日志」这条链，以及归属隔离
+ * （改不到别人的记录）。不依赖真模型。P8 起撤销上一步的入口已删除，相关断言改为核对变更日志。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -37,8 +35,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class AgentModifyToolsTest extends com.change.security.LoggedInTestBase {
 
     @Autowired AgentTools tools;
-    @Autowired AgentService agent;
-    @Autowired ChangeLogService changeLog;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
 
@@ -74,7 +70,7 @@ class AgentModifyToolsTest extends com.change.security.LoggedInTestBase {
     }
 
     @Test
-    void 查明细拿到_setId_改重量次数_撤销还原() throws Exception {
+    void 查明细拿到_setId_改重量次数_并留痕() throws Exception {
         long ex = newExercise("ZZ P7 Bench");
         var rec = call("record_workout",
                 "{\"date\":\"2026-11-02\",\"title\":\"原训练\",\"exerciseId\":" + ex
@@ -93,18 +89,17 @@ class AgentModifyToolsTest extends com.change.security.LoggedInTestBase {
         assertThat(((Number) row.get("weight")).doubleValue()).isEqualTo(65.5);
         assertThat(((Number) row.get("repetitions")).intValue()).isEqualTo(6);
 
-        // 审计：这条改动记成 agent 的 update（undoLast 才能选中它）
+        // 审计：这条改动记成 agent 的 update（变更日志按来源区分谁改的）
         Map<String, Object> log = jdbc.queryForMap(
                 "SELECT id, origin, action FROM change_log WHERE target_table='workout_set' AND target_id=? ORDER BY id DESC LIMIT 1", setId);
         assertThat(log.get("origin")).isEqualTo("agent");
         assertThat(log.get("action")).isEqualTo("update");
 
-        // 撤销上一步：写回旧重量 / 次数
-        agent.undoLast();
-        Map<String, Object> back = jdbc.queryForMap(
-                "SELECT weight, repetitions FROM workout_set WHERE id = ?", setId);
-        assertThat(((Number) back.get("weight")).doubleValue()).isEqualTo(60.0);
-        assertThat(((Number) back.get("repetitions")).intValue()).isEqualTo(8);
+        // P8：变更日志保留完整前后快照（谁改的、改前改后各是什么）
+        Map<String, Object> logFull = jdbc.queryForMap(
+                "SELECT before_json, after_json FROM change_log WHERE target_table='workout_set' AND target_id=? ORDER BY id DESC LIMIT 1", setId);
+        assertThat(String.valueOf(logFull.get("before_json"))).contains("60");
+        assertThat(String.valueOf(logFull.get("after_json"))).contains("65.5");
     }
 
     @Test
@@ -133,7 +128,7 @@ class AgentModifyToolsTest extends com.change.security.LoggedInTestBase {
     }
 
     @Test
-    void 改一餐的餐次备注条目份量并追加条目_可撤销() throws Exception {
+    void 改一餐的餐次备注条目份量并追加条目() throws Exception {
         long foodId = jdbc.queryForObject("SELECT id FROM food ORDER BY id LIMIT 1", Long.class);
         var rec = call("record_meal",
                 "{\"date\":\"2026-11-05\",\"slot\":\"lunch\",\"note\":\"原备注\",\"items\":[{\"foodId\":" + foodId + ",\"grams\":100}]}");
@@ -169,18 +164,18 @@ class AgentModifyToolsTest extends com.change.security.LoggedInTestBase {
                 String.class, itemId);
         assertThat(origin).isEqualTo("agent");
 
-        // 撤销最近一步（add_meal_item 的 insert）→ 追加的条目没了，原条目还在
-        agent.undoLast();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM meal_item WHERE meal_id = ?", Integer.class, mealId)).isEqualTo(1);
-
-        // 再撤一步（update_meal_item）→ 克数回到 100
-        agent.undoLast();
-        Map<String, Object> back = jdbc.queryForMap("SELECT amount, grams FROM meal_item WHERE id = ?", itemId);
-        assertThat(((Number) back.get("amount")).doubleValue()).isEqualTo(100.0);
+        // 追加条目的日志是 agent 的 insert（target=meal_item，新条目 id）
+        String addOrigin = jdbc.queryForObject(
+                "SELECT origin FROM change_log WHERE target_table='meal_item' AND target_id=? ORDER BY id DESC LIMIT 1",
+                String.class, newItemId);
+        assertThat(addOrigin).isEqualTo("agent");
+        // 原条目仍在，且克数是改后的 150
+        Map<String, Object> after = jdbc.queryForMap("SELECT amount, grams FROM meal_item WHERE id = ?", itemId);
+        assertThat(((Number) after.get("amount")).doubleValue()).isEqualTo(150.0);
     }
 
     @Test
-    void 改身体数据_数值与备注_撤销还原() throws Exception {
+    void 改身体数据_数值与备注_并留痕() throws Exception {
         var rec = call("record_body_metric",
                 "{\"date\":\"2026-11-06\",\"metricType\":\"weight\",\"value\":70.0,\"note\":\"早上\"}");
         long id = rec.path("id").asLong();
@@ -200,10 +195,11 @@ class AgentModifyToolsTest extends com.change.security.LoggedInTestBase {
                 String.class, id);
         assertThat(origin).isEqualTo("agent");
 
-        agent.undoLast();
-        Map<String, Object> back = jdbc.queryForMap("SELECT value, note FROM body_metric WHERE id = ?", id);
-        assertThat(((Number) back.get("value")).doubleValue()).isEqualTo(70.0);
-        assertThat(back.get("note")).isEqualTo("早上");
+        // 前后快照都在日志里
+        Map<String, Object> logFull = jdbc.queryForMap(
+                "SELECT before_json, after_json FROM change_log WHERE target_table='body_metric' AND target_id=? ORDER BY id DESC LIMIT 1", id);
+        assertThat(String.valueOf(logFull.get("before_json"))).contains("70.0");
+        assertThat(String.valueOf(logFull.get("after_json"))).contains("69.4");
     }
 
     @Test

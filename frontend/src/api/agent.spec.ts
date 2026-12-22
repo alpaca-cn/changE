@@ -13,7 +13,6 @@ import {
   listSessions,
   parseAgentEvent,
   putAgentConfig,
-  undo,
   type AgentServerEvent,
 } from './agent'
 
@@ -181,17 +180,35 @@ describe('模型配置与旧导出', () => {
     expect(jsonBody(calls[1])).not.toHaveProperty('sessionId')
   })
 
-  it('undo 用 POST 且无 body；旧 history 仍是 GET', async () => {
-    reply(200, { message: '已回退：撤销了对 workout_session 的一次改动。' })
-    const undone = await undo()
-    expect(undone.message).toContain('已回退')
+  it('旧 history 仍是 GET；撤销上一步的客户端函数已删除', async () => {
     reply(200, [])
     await expect(history()).resolves.toEqual([])
 
     const calls = reqs()
-    expect(calls[0]).toMatchObject({ method: 'POST', path: '/api/agent/undo' })
-    expect(calls[0].body).toBeUndefined()
-    expect(calls[1]).toMatchObject({ method: 'GET', path: '/api/agent/history' })
+    expect(calls[0]).toMatchObject({ method: 'GET', path: '/api/agent/history' })
+    // P8：用户要求删掉撤销功能 —— API 客户端不再导出 undo，也不会再发 /api/agent/undo
+    const api = await import('./agent')
+    expect('undo' in api).toBe(false)
+  })
+
+  it('chat：可选的 attachments / webSearch 只在传入时出现（P8）', async () => {
+    reply(200, { reply: '好', tools: [], sessionId: 7 })
+    await chat('读这个', undefined, 7, {
+      attachments: [{ name: 'a.pdf', mime: 'application/pdf', dataUrl: 'data:application/pdf;base64,JVBERg==' }],
+      webSearch: true,
+    })
+    reply(200, { reply: '好', tools: [], sessionId: 7 })
+    await chat('普通消息', undefined, undefined, { webSearch: false, attachments: [] })
+
+    const calls = reqs()
+    expect(jsonBody(calls[0])).toEqual({
+      message: '读这个',
+      sessionId: 7,
+      webSearch: true,
+      attachments: [{ name: 'a.pdf', mime: 'application/pdf', dataUrl: 'data:application/pdf;base64,JVBERg==' }],
+    })
+    // 默认值不写进 body：空 attachments / webSearch=false 都不出现
+    expect(jsonBody(calls[1])).toEqual({ message: '普通消息' })
   })
 })
 
@@ -481,11 +498,22 @@ describe('AgentSocket 客户端', () => {
       sessionId: 7,
       imageDataUrl: 'data:image/jpeg;base64,AAAA',
     })).toBe(true)
+    expect(sock.sendChat({
+      message: '看看这个文件',
+      attachments: [{ name: '计划.txt', mime: 'text/plain', dataUrl: 'data:text/plain;base64,5eGk' }],
+      webSearch: true,
+    })).toBe(true)
     expect(sock.sendStop('g-1')).toBe(true)
     expect(sock.sendPing()).toBe(true)
     expect(ws.frames()).toEqual([
       { type: 'chat', message: '深蹲膝盖疼怎么办' },
       { type: 'chat', message: '', sessionId: 7, imageDataUrl: 'data:image/jpeg;base64,AAAA' },
+      {
+        type: 'chat',
+        message: '看看这个文件',
+        attachments: [{ name: '计划.txt', mime: 'text/plain', dataUrl: 'data:text/plain;base64,5eGk' }],
+        webSearch: true,
+      },
       { type: 'stop', generationId: 'g-1' },
       { type: 'ping' },
     ])

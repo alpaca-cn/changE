@@ -199,14 +199,37 @@ const CHAT_TIMEOUT_MS = 180_000
  * `sessionId` 只在 WebSocket 降级时由会话页传入：传了就把这一轮落进该会话；
  * 不传则由后端决定（新建 / 最近会话）。DietView 只传前两个参数。
  */
+export interface AgentAttachmentInput {
+  name: string
+  mime: string
+  /** base64 data URL（原始字节） */
+  dataUrl: string
+}
+
+export interface AgentChatOptions {
+  /** P8：本轮带的文件（最多 3 个，后端再校验） */
+  attachments?: AgentAttachmentInput[]
+  /** P8：联网搜索开关；false 时 web_search 不下发给模型 */
+  webSearch?: boolean
+}
+
 export function chat(
   message: string,
   imageDataUrl?: string,
   sessionId?: number,
+  options: AgentChatOptions = {},
 ): Promise<AgentChatResult> {
-  const body: { message: string; imageDataUrl?: string; sessionId?: number } = { message }
+  const body: {
+    message: string
+    imageDataUrl?: string
+    sessionId?: number
+    attachments?: AgentAttachmentInput[]
+    webSearch?: boolean
+  } = { message }
   if (imageDataUrl !== undefined) body.imageDataUrl = imageDataUrl
   if (sessionId !== undefined) body.sessionId = sessionId
+  if (options.attachments !== undefined && options.attachments.length > 0) body.attachments = options.attachments
+  if (options.webSearch === true) body.webSearch = true
   return callApi('POST', '/api/agent/chat', body, CHAT_TIMEOUT_MS) as Promise<AgentChatResult>
 }
 
@@ -215,10 +238,6 @@ export function history(): Promise<AgentMessage[]> {
   return callApi('GET', '/api/agent/history') as Promise<AgentMessage[]>
 }
 
-/** 回退智能体最近一次改动。没有可退的改动时后端回 400 + {error}。 */
-export function undo(): Promise<{ message: string }> {
-  return callApi('POST', '/api/agent/undo') as Promise<{ message: string }>
-}
 
 // ── 会话与消息 ─────────────────────────────────────────────────────
 
@@ -338,7 +357,7 @@ export type AgentServerEvent =
   | AgentPongEvent
 
 export type AgentClientFrame =
-  | { type: 'chat'; message: string; sessionId?: number; imageDataUrl?: string }
+  | { type: 'chat'; message: string; sessionId?: number; imageDataUrl?: string; attachments?: AgentAttachmentInput[]; webSearch?: boolean }
   | { type: 'stop'; generationId: string }
   | { type: 'ping' }
 
@@ -570,10 +589,18 @@ export class AgentSocket {
   }
 
   /** 发一条 chat。连接没打开或底层 send 抛错时返回 false（调用方据此降级）。 */
-  sendChat(input: { message: string; sessionId?: number; imageDataUrl?: string }): boolean {
+  sendChat(input: {
+    message: string
+    sessionId?: number
+    imageDataUrl?: string
+    attachments?: AgentAttachmentInput[]
+    webSearch?: boolean
+  }): boolean {
     const frame: AgentClientFrame = { type: 'chat', message: input.message }
     if (input.sessionId !== undefined) frame.sessionId = input.sessionId
     if (input.imageDataUrl !== undefined) frame.imageDataUrl = input.imageDataUrl
+    if (input.attachments !== undefined && input.attachments.length > 0) frame.attachments = input.attachments
+    if (input.webSearch === true) frame.webSearch = true
     return this.send(frame)
   }
 

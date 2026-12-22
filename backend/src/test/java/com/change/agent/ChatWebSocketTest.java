@@ -261,6 +261,69 @@ class ChatWebSocketTest extends com.change.security.LoggedInTestBase {
         assertThat(json.readTree(raw).path("type").asText()).isEqualTo("error");
     }
 
+    // ── P8：大帧（附件）与联网开关 ─────────────────────────────
+
+    @Test
+    void 带文件的大帧_超过旧的_8KB_缓冲也能送达_并进入模型上下文() throws Exception {
+        // 前端把文件编成 base64 放进 chat 帧的 attachments；一条 1 MB 的帧远超 Tomcat 默认 8 KB。
+        // 不调大缓冲的话连接会以 1009 断开（这正是前端「文件发不出去」的典型症状）。
+        String text = "这是一份训练计划：每周一练胸，卧推 4 组 8 次，重量 60 公斤。".repeat(3000);
+        String b64 = java.util.Base64.getEncoder().encodeToString(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String dataUrl = "data:text/plain;base64," + b64;
+        assertThat(dataUrl.length()).isGreaterThan(100_000);
+
+        llm.then(Step.text("我看过你的计划了。"));
+        Client c = connect(token());
+        send(c, json.writeValueAsString(Map.of(
+                "type", "chat", "message", "帮我看下这个训练计划文件",
+                "attachments", List.of(Map.of("name", "计划.txt", "mime", "text/plain", "dataUrl", dataUrl)))));
+        List<Map<String, Object>> events = readUntil(c, "done");
+
+        assertThat(types(events)).containsExactly("start", "delta", "done");
+        Map<String, Object> done = first(events, "done");
+        long sid = ((Number) done.get("sessionId")).longValue();
+        // 落库的是带文件名标注的用户消息（不落文件正文）
+        String stored = jdbc.queryForObject(
+                "SELECT content FROM chat_message WHERE session_id = ? AND role = 'user'", String.class, sid);
+        assertThat(stored).contains("帮我看下这个训练计划文件").contains("（附件：计划.txt）");
+        assertThat(stored).doesNotContain("每周一练胸");
+        // 模型本轮看到的 user 消息里带着文件正文
+        assertThat(llm.lastTurns()).anyMatch(t -> "user".equals(t.role()) && t.content() != null
+                && t.content().contains("每周一练胸") && t.content().contains("【用户上传的文件：「计划.txt」"));
+    }
+
+    @Test
+    void 附件超限_收到可读的_error_帧_或连接关闭_而不是静默无反应() throws Exception {
+        String tooBig = "data:text/plain;base64," + "A".repeat(ChatWebSocketHandler.MAX_CHAT_FRAME_BYTES + 1024);
+        Client c = connect(token());
+        send(c, "{\"type\":\"chat\",\"message\":\"读这个\",\"attachments\":[{\"name\":\"big.txt\",\"mime\":\"text/plain\",\"dataUrl\":\""
+                + tooBig + "\"}]}");
+        String raw = c.inbox.poll(8, TimeUnit.SECONDS);
+        if (raw != null) {
+            Map<String, Object> ev = json.readValue(raw, new TypeReference<Map<String, Object>>() {});
+            assertThat(ev.get("type")).isEqualTo("error");
+            assertThat(String.valueOf(ev.get("message"))).contains("太大");
+        } else {
+            // 容器层拒绝超限帧时直接关闭连接：客户端会看到连接不再打开
+            assertThat(c.session.isOpen()).isFalse();
+        }
+    }
+
+    @Test
+    void chat_帧的_webSearch_开关决定_web_search_是否下发给模型() throws Exception {
+        llm.then(Step.text("好的。"));
+        Client c = connect(token());
+        send(c, "{\"type\":\"chat\",\"message\":\"今天有什么新闻\",\"webSearch\":true}");
+        readUntil(c, "done");
+        assertThat(llm.lastTools()).contains("web_search");
+
+        llm.reset();
+        llm.then(Step.text("好的。"));
+        send(c, "{\"type\":\"chat\",\"message\":\"今天有什么新闻\"}");
+        readUntil(c, "done");
+        assertThat(llm.lastTools()).doesNotContain("web_search");
+    }
+
     // ── 辅助 ───────────────────────────────────────────────────
 
     private record Client(WebSocketSession session, BlockingQueue<String> inbox) {}
@@ -347,6 +410,16 @@ class ChatWebSocketTest extends com.change.security.LoggedInTestBase {
     static class ScriptedLlm implements LlmClient {
         final Deque<Step> script = new ArrayDeque<>();
         volatile long delayMs = 0;
+        final List<List<String>> toolsSeen = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final List<List<Turn>> turnsSeen = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        List<String> lastTools() {
+            return toolsSeen.isEmpty() ? List.of() : toolsSeen.get(toolsSeen.size() - 1);
+        }
+
+        List<Turn> lastTurns() {
+            return turnsSeen.isEmpty() ? List.of() : turnsSeen.get(turnsSeen.size() - 1);
+        }
 
         void reset() {
             script.clear();
@@ -366,6 +439,8 @@ class ChatWebSocketTest extends com.change.security.LoggedInTestBase {
         @Override
         public Reply stream(AgentSettingsStore.Settings settings, List<Turn> turns,
                             List<ToolSpec> tools, StreamSink sink) {
+            toolsSeen.add(tools.stream().map(ToolSpec::name).toList());
+            turnsSeen.add(List.copyOf(turns));
             Step step = script.poll();
             if (step == null) {
                 throw new IllegalStateException("假模型没有更多回复了");

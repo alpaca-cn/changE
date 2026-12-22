@@ -36,12 +36,14 @@ class AgentToolsTest extends com.change.security.LoggedInTestBase {
     @Autowired ObjectMapper json;
 
     @Test
-    void 白名单是固定的那二十一个() {
+    void 白名单是固定的那二十二个() {
         assertThat(tools.names()).containsExactlyInAnyOrder(
                 "weekly_volume", "recent_sessions", "today_nutrition",
                 "search_exercises", "search_foods", "create_food", "body_metrics",
                 // P5：知识库检索作为工具（P4 的混合检索）
                 "search_knowledge",
+                // P8：联网搜索（仅当用户打开「联网」开关时才下发给模型）
+                "web_search",
                 // P7：查询明细（改已有记录前拿 id）
                 "session_detail", "list_meals", "list_body_metrics",
                 // 新增记录
@@ -91,8 +93,8 @@ class AgentToolsTest extends com.change.security.LoggedInTestBase {
     @Test
     void 每个工具的定义都带合法_JSON_Schema() throws Exception {
         var specs = tools.specs();
-        // P5：10 → 11（新增 search_knowledge）；P7：11 → 21（明细查询 + 修改类工具）
-        assertThat(specs).hasSize(21);
+        // P5：10 → 11（新增 search_knowledge）；P7：11 → 21（明细查询 + 修改类工具）；P8：21 → 22（web_search）
+        assertThat(specs).hasSize(22);
         for (var s : specs) {
             assertThat(s.name()).isNotBlank();
             assertThat(s.description()).isNotBlank();
@@ -180,9 +182,10 @@ class AgentServiceTest extends com.change.security.LoggedInTestBase {
     }
 
     private AgentService service(FakeLlm llm, Path dir) {
+        if (attachments == null) attachments = new AttachmentExtractor(tikaForAttachments, json, (bytes, mime, name) -> "图片转写：" + name + " 200 克鸡胸肉 520 千卡");
         AgentSettingsStore store = new AgentSettingsStore(dir.toString(), json);
         store.update("https://example.invalid/v1", "test-model", "k");
-        return new AgentService(tools, llm, store, changeLog, jdbc, orm, json);
+        return new AgentService(tools, llm, store, jdbc, orm, json, attachments);
     }
 
     @Test
@@ -254,53 +257,25 @@ class AgentServiceTest extends com.change.security.LoggedInTestBase {
     @Test
     void 没配置时提示去设置里填(@TempDir Path dir) {
         AgentSettingsStore empty = new AgentSettingsStore(dir.toString(), json);
-        AgentService svc = new AgentService(tools, new FakeLlm(), empty, changeLog, jdbc, orm, json);
+        AgentService svc = new AgentService(tools, new FakeLlm(), empty, jdbc, orm, json, attachments);
 
         assertThatThrownBy(() -> svc.chat("你好"))
                 .isInstanceOf(LlmClient.LlmException.class)
                 .hasMessageContaining("设置");
     }
 
-    @Test
-    void 回退只退智能体的改动_不退用户手输的(@TempDir Path dir) {
-        // 用户先手动记一条
-        jdbc.update("INSERT INTO body_metric(measured_on, metric_type, value, unit) "
-                + "VALUES ('2026-10-19','weight',70.0,'kg')");
-        long userId = jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
-        jdbc.update("INSERT INTO change_log(changed_at, origin, action, target_table, target_id, "
-                + "before_json, after_json) VALUES ('2026-10-19T10:00:00','user','insert',"
-                + "'body_metric',?,NULL,'{\"value\":70.0}')", userId);
-
-        // 智能体再记一条
-        tools.execute("record_body_metric",
-                "{\"date\":\"2026-10-20\",\"metricType\":\"weight\",\"value\":72.0,\"unit\":\"kg\"}");
-
-        String msg = service(new FakeLlm(), dir).undoLast();
-        assertThat(msg).contains("body_metric");
-
-        // 用户的记录还在，智能体那条没了
-        assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM body_metric WHERE measured_on='2026-10-19'", Integer.class))
-                .isEqualTo(1);
-        assertThat(jdbc.queryForObject(
-                "SELECT COUNT(*) FROM body_metric WHERE measured_on='2026-10-20'", Integer.class))
-                .isZero();
-    }
-
     /**
-     * 多用户隔离：会话与「撤销」都必须按用户收口。
+     * 多用户隔离：会话、历史与消息都必须按用户收口。
      *
-     * <p>此前这两处是全局的：chat_session 取全库最新一条、undoLast 取全库最新一条 agent 改动。
-     * 后果是 B 打开对话页能看到 A 的聊天记录，B 点「撤销」会退掉 A 的智能体改动。
-     * V14 早就给 chat_session / chat_message / change_log 加了 user_id，这里补的是读写路径。
+     * <p>此前这里是全局 `ORDER BY id DESC LIMIT 1`：B 打开对话页会看到 A 的聊天记录，
+     * B 发的消息还会追加进 A 的会话里。V14 已给 chat_session / chat_message / change_log
+     * 加了 user_id，这里补的是读写路径。
      */
     @Test
-    void 会话与撤销都按用户隔离(@TempDir Path dir) {
-        // alice（testUser）先聊一轮，并让智能体改一条身体数据（产生一条 origin=agent 的日志）
+    void 会话与历史都按用户隔离(@TempDir Path dir) {
+        // alice（testUser）先聊一轮
         service(new FakeLlm().then(new LlmClient.Reply("alice 的回答", List.of())), dir)
                 .chat("alice 的问题");
-        tools.execute("record_body_metric",
-                "{\"date\":\"2026-10-21\",\"metricType\":\"weight\",\"value\":71.0,\"unit\":\"kg\"}");
 
         // 切到 bob
         com.change.domain.AppUser bob = new com.change.domain.AppUser();
@@ -331,27 +306,18 @@ class AgentServiceTest extends com.change.security.LoggedInTestBase {
                     "SELECT COUNT(*) FROM chat_message WHERE user_id = ?", Integer.class, bob.id))
                     .isEqualTo(2);
 
-            // 3) bob 的「撤销」不会退掉 alice 的智能体改动
-            assertThatThrownBy(bobSvc::undoLast)
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("没有可回退");
+            // 3) alice 的消息数不受影响
             assertThat(jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM body_metric WHERE measured_on='2026-10-21'", Integer.class))
-                    .as("alice 的记录必须还在")
-                    .isEqualTo(1);
-
-            // 4) 切回 alice：她自己的撤销仍然可用
-            SecurityContextHolder.getContext().setAuthentication(
-                    new UsernamePasswordAuthenticationToken(
-                            testUser, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
-            assertThat(service(new FakeLlm(), dir).undoLast()).contains("body_metric");
-            assertThat(jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM body_metric WHERE measured_on='2026-10-21'", Integer.class))
-                    .isZero();
+                    "SELECT COUNT(*) FROM chat_message WHERE user_id = ?", Integer.class, testUser.id))
+                    .isEqualTo(2);
         } finally {
             SecurityContextHolder.getContext().setAuthentication(
                     new UsernamePasswordAuthenticationToken(
                             testUser, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
         }
     }
+
+    /** P8：测试里用一个不联网的附件读取器（图片转写返回固定文字、文档仍走真 Tika/POI）。 */
+    @Autowired com.change.kb.parse.TikaDocumentExtractor tikaForAttachments;
+    private AttachmentExtractor attachments;
 }

@@ -9,7 +9,7 @@ import {
   getAgentConfig,
   listMessages,
   listSessions,
-  undo,
+  type AgentAttachmentInput,
   type AgentConfig,
   type AgentDoneEvent,
   type AgentServerEvent,
@@ -17,7 +17,7 @@ import {
   type AgentSessionMessage,
 } from '../api/agent'
 import { getToken } from '../api/token'
-import { toImageDataUrl } from '../lib/image'
+import { FILE_ACCEPT, MAX_FILES, fileToAttachment } from '../lib/file'
 import { renderMarkdown } from '../lib/markdown'
 import { currentUser } from '../stores/session'
 import {
@@ -96,18 +96,34 @@ let messagesEpoch = 0
 
 // ── 输入区 ─────────────────────────────────────────────────────────
 const draft = ref('')
-const image = ref<string | null>(null)
 const composerError = ref<string | null>(null)
 const sending = ref(false)
 const fallbackMode = ref(false)
 const stopping = ref(false)
 const elapsed = ref(0)
-const undoNote = ref<string | null>(null)
-const undoError = ref<string | null>(null)
-const undoing = ref(false)
+/**
+ * P8：附件（文件按钮选的，支持 pdf / docx / txt / md / csv / png / jpg / webp）。
+ * 所有文件（含图片）都编成 dataUrl 随 chat 帧的 attachments 发送，由后端
+ * `AttachmentExtractor` 统一处理：文档走 Tika/POI，图片走视觉模型转成文字（见 lib/file.ts）。
+ * 一次最多 3 个；只随本轮生效，不落库。
+ */
+const attachments = ref<PendingAttachment[]>([])
+/** 输入框左侧「联网」开关：打开后本轮才把 web_search 工具下发给模型。 */
+const webSearch = ref(false)
+
+interface PendingAttachment {
+  key: string
+  name: string
+  mime: string
+  /** data URL（原始字节） */
+  dataUrl: string
+}
 
 const canSend = computed(
-  () => configured.value && !sending.value && (draft.value.trim() !== '' || image.value !== null),
+  () =>
+    configured.value &&
+    !sending.value &&
+    (draft.value.trim() !== '' || attachments.value.length > 0),
 )
 const canStop = computed(() => sending.value && !fallbackMode.value && !stopping.value)
 
@@ -324,8 +340,6 @@ async function selectSession(id: number) {
   activeSessionId.value = id
   confirmingDeleteId.value = null
   deleteError.value = null
-  undoNote.value = null
-  undoError.value = null
   composerError.value = null
   await loadMessages(id)
 }
@@ -367,8 +381,6 @@ function newChat() {
   confirmingDeleteId.value = null
   deleteError.value = null
   expandedRefs.value = {}
-  undoNote.value = null
-  undoError.value = null
   composerError.value = null
   followBottom = true
   void nextTick(() => composerEl.value?.focus())
@@ -416,8 +428,6 @@ async function confirmDelete(session: AgentSession) {
       messagesLoading.value = false
       messagesError.value = null
       expandedRefs.value = {}
-      undoNote.value = null
-      undoError.value = null
       if (list.length > 0) {
         const next = list[Math.min(Math.max(index, 0), list.length - 1)]
         await selectSession(next.id)
@@ -432,13 +442,13 @@ async function confirmDelete(session: AgentSession) {
 }
 
 // ── 会话/消息与 WS 的衔接 ──────────────────────────────────────────
-function adoptSession(sessionId: number, text: string, hasImage = false) {
+function adoptSession(sessionId: number, text: string, hasImage = false, hasFiles = false) {
   let s = sessions.value.find((x) => x.id === sessionId)
   if (s === undefined) {
     const now = new Date().toISOString()
     s = {
       id: sessionId,
-      title: titleFromMessage(text, hasImage),
+      title: titleFromMessage(text, hasImage, hasFiles),
       createdAt: now,
       updatedAt: now,
       messageCount: 1,
@@ -469,6 +479,9 @@ interface ActiveRun {
   assistantKey: string
   text: string
   imageDataUrl?: string
+  /** P8：本轮要带上的文件（dataUrl）与联网开关。 */
+  attachments?: AgentAttachmentInput[]
+  webSearch: boolean
   /** 发送时所在会话；null = 新会话（chat 帧省略 sessionId）。 */
   sessionId: number | null
   newSession: boolean
@@ -723,7 +736,8 @@ async function fallbackToRest(run: ActiveRun) {
     let targetSessionId = run.sessionId
     if (targetSessionId === null) {
       try {
-        const created = await createSession(titleFromMessage(run.text, hasImage))
+        const hasFiles = (run.attachments?.length ?? 0) > 0
+        const created = await createSession(titleFromMessage(run.text, hasImage, hasFiles))
         if (disposed) return
         targetSessionId = created.id
         run.sessionId = created.id
@@ -738,7 +752,10 @@ async function fallbackToRest(run: ActiveRun) {
       }
     }
 
-    const result = await chat(run.text, run.imageDataUrl, targetSessionId ?? undefined)
+    const result = await chat(run.text, run.imageDataUrl, targetSessionId ?? undefined, {
+      attachments: run.attachments,
+      webSearch: run.webSearch,
+    })
     if (disposed) return
     const assistant = findMessage(run.assistantKey)
     if (assistant !== undefined) {
@@ -760,7 +777,7 @@ async function fallbackToRest(run: ActiveRun) {
       // - 不在（建会话失败后落到别的会话，或后端新建）：adopt 会插入 count=1，本轮共 2 条。
       const existedBefore = sessions.value.some((s) => s.id === sid)
       run.sessionId = sid
-      adoptSession(sid, run.text, hasImage)
+      adoptSession(sid, run.text, hasImage, (run.attachments?.length ?? 0) > 0)
       const s = sessions.value.find((x) => x.id === sid)
       if (s !== undefined) {
         s.updatedAt = new Date().toISOString()
@@ -798,6 +815,8 @@ function sendChatFrame(sock: AgentSocket, run: ActiveRun): boolean {
       message: run.text,
       sessionId: run.sessionId ?? undefined,
       imageDataUrl: run.imageDataUrl,
+      attachments: run.attachments,
+      webSearch: run.webSearch,
     })
   } catch {
     ok = false
@@ -810,8 +829,14 @@ function sendChatFrame(sock: AgentSocket, run: ActiveRun): boolean {
 async function send() {
   if (sending.value || !configured.value) return
   const text = draft.value.trim()
-  const attached = image.value
-  if (text === '' && attached === null) return
+  const pending = attachments.value.slice()
+  if (text === '' && pending.length === 0) return
+  const attachmentInputs: AgentAttachmentInput[] = pending.map((p) => ({
+    name: p.name,
+    mime: p.mime,
+    dataUrl: p.dataUrl,
+  }))
+  const hasFiles = pending.length > 0
 
   const now = new Date().toISOString()
   const userKey = nextKey('user')
@@ -819,17 +844,15 @@ async function send() {
   messages.value.push({
     key: userKey,
     role: 'user',
-    content: attached !== null && text === '' ? '（图片）' : text,
-    image: attached ?? undefined,
+    content: text === '' ? '（文件：' + pending.map((p) => p.name).join('、') + '）' : text,
+    attachments: hasFiles ? pending.map((p) => ({ name: p.name, kind: 'file' as const })) : undefined,
     tools: [],
     references: [],
     createdAt: now,
   })
   draft.value = ''
-  image.value = null
+  attachments.value = []
   composerError.value = null
-  undoNote.value = null
-  undoError.value = null
   messages.value.push({
     key: assistantKey,
     role: 'assistant',
@@ -850,7 +873,8 @@ async function send() {
     userKey,
     assistantKey,
     text,
-    imageDataUrl: attached ?? undefined,
+    attachments: hasFiles ? attachmentInputs : undefined,
+    webSearch: webSearch.value,
     sessionId: activeSessionId.value,
     newSession: activeSessionId.value === null,
     generationId: null,
@@ -883,22 +907,6 @@ async function send() {
   if (!sendChatFrame(sock, run)) await fallbackToRest(run)
 }
 
-// ── 撤销上一步 ─────────────────────────────────────────────────────
-async function doUndo() {
-  if (sending.value || undoing.value) return
-  undoing.value = true
-  undoNote.value = null
-  undoError.value = null
-  try {
-    const r = await undo()
-    undoNote.value =
-      typeof r?.message === 'string' && r.message !== '' ? r.message : '已回退上一步改动。'
-  } catch (e) {
-    undoError.value = reason(e)
-  } finally {
-    undoing.value = false
-  }
-}
 
 // ── 输入 / 图片 / 键盘 ─────────────────────────────────────────────
 function onKeydown(e: KeyboardEvent) {
@@ -908,17 +916,26 @@ function onKeydown(e: KeyboardEvent) {
   void send()
 }
 
-async function pickImage(e: Event) {
+async function pickFile(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
-  input.value = '' // 清掉，允许连续选同一张图
+  input.value = '' // 清掉，允许连续选同一个文件
   if (file === undefined) return
   composerError.value = null
+  if (attachments.value.length >= MAX_FILES) {
+    composerError.value = `一次最多带 ${MAX_FILES} 个文件`
+    return
+  }
   try {
-    image.value = await toImageDataUrl(file)
+    const picked = await fileToAttachment(file)
+    attachments.value = [...attachments.value, picked]
   } catch (err) {
     composerError.value = reason(err)
   }
+}
+
+function removeAttachment(key: string) {
+  attachments.value = attachments.value.filter((a) => a.key !== key)
 }
 
 function useSuggestion(text: string) {
@@ -969,22 +986,9 @@ onUnmounted(() => {
         <p class="eyebrow">助手</p>
         <h2>智能体对话</h2>
         <p class="page-lead">
-          会记住上下文的私人教练：可以记训练、记饮食、查知识库，也能回退上一步改动。
+          会记住上下文的私人教练：可以记训练、记饮食、查知识库，也能联网搜索、读你上传的文件。
           对话与消息按账号保存在服务端，换设备也能接着聊。
         </p>
-      </div>
-      <div class="head-actions">
-        <button
-          type="button"
-          class="undo-btn"
-          :disabled="sending || undoing"
-          aria-label="撤销上一步"
-          title="回退智能体最近一次改动；删除类操作不可撤销"
-          @click="doUndo"
-        >
-          {{ undoing ? '正在撤销…' : '撤销上一步' }}
-        </button>
-        <span class="undo-hint">删除类操作不可撤销</span>
       </div>
     </header>
 
@@ -1133,8 +1137,6 @@ onUnmounted(() => {
           </template>
         </div>
 
-        <p v-if="undoNote !== null" class="undo-note ok" role="status">{{ undoNote }}</p>
-        <p v-if="undoError !== null" class="undo-error err" role="alert">{{ undoError }}</p>
 
         <div
           ref="scroller"
@@ -1245,7 +1247,9 @@ onUnmounted(() => {
 
             <template v-for="m in messages" :key="m.key">
               <div v-if="m.role === 'user'" class="msg user">
-                <img v-if="m.image" :src="m.image" class="msg-image" alt="我发送的图片" />
+                <ul v-if="m.attachments && m.attachments.length > 0" class="msg-files" aria-label="发送的文件">
+                  <li v-for="a in m.attachments" :key="a.name" class="msg-file">{{ a.name }}</li>
+                </ul>
                 <p v-if="m.content !== ''" class="text">{{ m.content }}</p>
               </div>
 
@@ -1328,17 +1332,21 @@ onUnmounted(() => {
         </div>
 
         <footer class="composer">
-          <div v-if="image !== null" class="preview">
-            <img :src="image" alt="待发送的图片" />
-            <button
-              type="button"
-              class="preview-remove"
-              aria-label="移除图片"
-              title="移除图片"
-              @click="image = null"
-            >
-              移除
-            </button>
+          <!-- P8：选了文件之后显示文件名 chip（图片带缩略图） -->
+          <div v-if="attachments.length > 0" class="file-chips" aria-label="待发送的文件">
+            <span v-for="a in attachments" :key="a.key" class="file-chip">
+              <img v-if="a.mime.startsWith('image/')" :src="a.dataUrl" class="file-chip-thumb" alt="" />
+              <span class="file-chip-name">{{ a.name }}</span>
+              <button
+                type="button"
+                class="file-chip-remove"
+                :aria-label="`移除 ${a.name}`"
+                :title="`移除 ${a.name}`"
+                @click="removeAttachment(a.key)"
+              >
+                ×
+              </button>
+            </span>
           </div>
 
           <div class="composer-box">
@@ -1346,19 +1354,33 @@ onUnmounted(() => {
               ref="fileInput"
               class="file-input"
               type="file"
-              accept="image/*"
-              aria-label="选择图片"
-              @change="pickImage"
+              :accept="FILE_ACCEPT"
+              aria-label="选择文件"
+              @change="pickFile"
             />
             <button
               type="button"
               class="attach-btn"
               :disabled="!configured"
-              aria-label="拍照或选择图片"
-              title="拍照或选择图片"
+              aria-label="选择文件或图片"
+              title="选择文件或图片（pdf / docx / txt / md / csv / png / jpg）"
               @click="fileInput?.click()"
             >
-              图片
+              文件
+            </button>
+            <!-- P8：联网搜索开关（默认关）；打开后本轮才把 web_search 工具下发给模型 -->
+            <button
+              type="button"
+              class="web-btn"
+              :class="{ on: webSearch }"
+              :disabled="!configured"
+              role="switch"
+              :aria-checked="webSearch"
+              aria-label="联网搜索"
+              :title="webSearch ? '联网搜索：已开启（本轮会先查再答）' : '联网搜索：已关闭（点击打开，让智能体上网查最新信息）'"
+              @click="webSearch = !webSearch"
+            >
+              联网{{ webSearch ? ' · 已开' : '' }}
             </button>
             <textarea
               ref="composerEl"
@@ -1406,7 +1428,7 @@ onUnmounted(() => {
               模型未配置，暂时无法发送消息。
             </template>
             <template v-else>
-              Enter 发送 · Shift+Enter 换行 · 图片仅本轮有效
+              Enter 发送 · Shift+Enter 换行 · 图片 / 文件仅本轮有效（一次最多 {{ MAX_FILES }} 个）
             </template>
           </p>
         </footer>
@@ -1446,11 +1468,6 @@ h2 { font-size: 24px; margin: 6px 0 0; }
   font-size: 12px;
   line-height: 1.8;
 }
-.head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.undo-btn { font-size: 12px; padding: 5px 12px; color: var(--text-dim); }
-.undo-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-.undo-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-.undo-hint { font-size: 11px; color: var(--eyebrow); }
 
 .layout {
   flex: 1 1 auto;
@@ -1716,14 +1733,6 @@ h2 { font-size: 24px; margin: 6px 0 0; }
 }
 .go-settings:hover { background: var(--accent-soft); }
 
-.undo-note,
-.undo-error {
-  flex: none;
-  margin: 8px 14px 0;
-  font-size: 12px;
-  line-height: 1.7;
-  word-break: break-word;
-}
 .ok { color: var(--ok); }
 .err { color: var(--danger); }
 
@@ -2103,6 +2112,63 @@ h2 { font-size: 24px; margin: 6px 0 0; }
 }
 .composer-input::placeholder { color: var(--eyebrow); }
 .composer-input:disabled { cursor: not-allowed; opacity: 0.65; }
+.web-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.web-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.web-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.web-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.file-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  padding: 2px 4px 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: 11px;
+  color: var(--text);
+}
+.file-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-chip-thumb { width: 20px; height: 20px; object-fit: cover; border-radius: 5px; flex: none; }
+.file-chip-remove {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1;
+  padding: 1px 5px;
+  cursor: pointer;
+  border-radius: 999px;
+}
+.file-chip-remove:hover { color: var(--danger); background: var(--bg); }
+.msg-files { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.msg-file {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  font-size: 11px;
+  line-height: 1.7;
+}
 .attach-btn {
   flex: none;
   display: inline-flex;
@@ -2193,8 +2259,7 @@ h2 { font-size: 24px; margin: 6px 0 0; }
   .chat-scroller { padding: 12px 10px 6px; }
   .composer { padding: 8px 10px 7px; }
   .composer-hint { display: none; }
-  .undo-hint { display: none; }
-}
+  }
 
 @media (prefers-reduced-motion: reduce) {
   .status-dot,

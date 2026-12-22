@@ -34,7 +34,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   <li>{@code /api/admin/llm}：仅管理员（非管理员 403），与 agent/config 共用同一份存储。</li>
  * </ul>
  *
- * <p>其余是原有契约（非流式降级对话、undo 400、history 空数组）+ P5 新增的会话 CRUD 与越权。
+ * <p>其余是原有契约（非流式降级对话、history 空数组）+ P5 新增的会话 CRUD 与越权。
+ * P8 起撤销上一步的接口已删除：它应当回 404/405，而不是还留着。
  */
 @SpringBootTest
 @org.springframework.test.context.ActiveProfiles("test")
@@ -169,7 +170,7 @@ class AgentControllerTest extends com.change.security.LoggedInTestBase {
                 .andExpect(jsonPath("$.baseUrl").value("https://b/v1"));
     }
 
-    // ── 非流式降级对话 / undo / 旧 history ──────────────────────
+    // ── 非流式降级对话 / 旧 history ──────────────────────────────
 
     @Test
     void 没配置时对话返回_400_并提示去设置() throws Exception {
@@ -193,12 +194,10 @@ class AgentControllerTest extends com.change.security.LoggedInTestBase {
     }
 
     @Test
-    void 没有可回退的改动时_undo_是_400_而不是_500() throws Exception {
-        // 「当前状态下做不了」对调用方是 400。500 会让用户以为服务器坏了。
+    void 撤销上一步的接口已删除_返回_404() throws Exception {
+        // P8：用户要求删掉「撤销上一步」。接口不能再留着（前端也不再有入口）。
         perform(mvc, post("/api/agent/undo"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value(
-                        org.hamcrest.Matchers.containsString("没有可回退")));
+                .andExpect(status().isNotFound());
     }
 
     @Test

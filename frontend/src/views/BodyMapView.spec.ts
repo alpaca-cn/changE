@@ -161,7 +161,7 @@ describe('人体图页 · 选中一块肌肉', () => {
     expect(searches[0].path).toBe('/api/exercises?muscleGroupId=1')
 
     const panel = wrapper.findComponent(BodyMapSidePanel)
-    const names = panel.findAll('.exercise').map((li) => li.text())
+    const names = panel.findAll('.exercise .ex-name').map((li) => li.text())
     expect(names).toEqual(['杠铃卧推', 'ZZ Body Map Dumbbell Press'])
     // 空列表态不该同时出现
     expect(panel.find('.empty').exists()).toBe(false)

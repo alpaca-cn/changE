@@ -133,3 +133,19 @@ change:
       index: knowledge_chunks
       analyzer: ${ES_ANALYZER:ik_max_word}
       timeout-seconds: 15
+  # ── P8：联网搜索与对话附件 ─────────────────────────────────────
+  search:
+    # 阿里云百炼原生接口的 enable_search（与 embedding/OCR 共用 DASHSCOPE key；也可单设 SEARCH_API_KEY）。
+    base-url: ${SEARCH_BASE_URL:https://dashscope.aliyuncs.com}
+    api-key: ${SEARCH_API_KEY:${DASHSCOPE_API_KEY:}}
+    # qwen-flash 实测约 3.6s 返回；qwen-plus 约 20~30s（更啰嗦，摘要也用不上那么长）。
+    model: ${SEARCH_MODEL:qwen-flash}
+    timeout-seconds: 45
+  files:
+    vision:
+      # 对话里上传的图片会被转成文字资料（这样 deepseek-chat 这类文字模型也能「读图」）。
+      # 模型名走 /compatible-mode/v1；实测 2026-12 可用的是 qwen3-vl-plus（约 2 秒）。
+      base-url: ${FILES_VISION_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      api-key: ${FILES_VISION_API_KEY:${DASHSCOPE_API_KEY:}}
+      model: ${FILES_VISION_MODEL:qwen3-vl-plus}
+      timeout-seconds: 60

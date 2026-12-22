@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 智能体的 HTTP 入口：模型配置（管理员）、非流式降级对话、会话/历史、撤销。
+ * 智能体的 HTTP 入口：模型配置（管理员）、非流式降级对话、会话/历史。
  *
  * <h2>模型配置：普通用户只看「配没配、什么模型」</h2>
  *
@@ -113,14 +113,17 @@ public class AgentController {
     public AgentService.ChatResult chat(@RequestBody(required = false) ChatInput input) {
         return input == null
                 ? agent.chat(null)
-                : agent.chat(input.message(), input.imageDataUrl(), input.sessionId());
+                : agent.chat(input.message(), input.imageDataUrl(), input.sessionId(),
+                        input.webSearch() == null || input.webSearch(),
+                        input.attachments() == null ? java.util.List.of() : input.attachments());
     }
 
     /**
      * 请求体。`imageDataUrl` 是可选的 `data:image/...;base64,...`；
      * `sessionId` 可省略（降级时前端带当前会话 id，避免消息落错会话）。
      */
-    public record ChatInput(String message, String imageDataUrl, Long sessionId) {}
+    public record ChatInput(String message, String imageDataUrl, Long sessionId,
+                            Boolean webSearch, java.util.List<com.change.agent.AgentAttachment> attachments) {}
 
     // ── 会话 / 历史 ─────────────────────────────────────────────
 
@@ -163,24 +166,6 @@ public class AgentController {
     @GetMapping("/history")
     public List<Map<String, Object>> history() {
         return agent.history();
-    }
-
-    // ── 撤销 ────────────────────────────────────────────────────
-
-    /**
-     * 回退智能体最近一次改动。没有可退的改动时 400（不是 500）。
-     *
-     * <p>服务层抛的是 {@link IllegalStateException}——它是一种「当前状态下做不了」，
-     * 对调用方是 400 而不是服务器故障。这里转成带状态码的异常，而不是让服务层
-     * 去认识 Web 的异常类型（那样服务就绑定了协议）。
-     */
-    @PostMapping("/undo")
-    public Map<String, Object> undo() {
-        try {
-            return Map.of("message", agent.undoLast());
-        } catch (IllegalStateException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
-        }
     }
 
     // ── 辅助 ────────────────────────────────────────────────────

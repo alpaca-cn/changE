@@ -1,9 +1,13 @@
 package com.change.agent;
 
 import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.web.servlet.ServletListenerRegistrationBean;
+import org.springframework.context.annotation.Bean;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
+import jakarta.servlet.ServletContextEvent;
+import jakarta.servlet.ServletContextListener;
 
 /**
  * 注册智能体 WebSocket 端点：{@code /ws/agent?token=<accessToken>}。
@@ -38,5 +42,34 @@ public class AgentWebSocketConfig implements WebSocketConfigurer {
         registry.addHandler(handler, "/ws/agent")
                 .addInterceptors(handshakeInterceptor)
                 .setAllowedOriginPatterns("*");
+    }
+
+    /**
+     * 调大 WebSocket 容器的文本消息缓冲。
+     *
+     * <p>默认 Tomcat 的 WebSocket 文本缓冲只有 8 KB，而 P8 起 chat 帧里可能带图片/文件的
+     * base64 附件（单张压过的图片约 150~400 KB，文档上限 5 MB）。不调的话容器会在帧到达
+     * 处理器之前就以 1009（message too big）断掉连接，前端只能看到「断线」。
+     * 这里用 ServletContextListener 在容器启动后直接改 {@code ServerContainer} 的默认值，
+     * 而不是声明 {@code ServletServerContainerFactoryBean}——后者在 MockMvc 测试上下文里
+     * 没有真实的 ServerContainer，会让整个测试上下文起不来。测试环境不会启动 Servlet 容器，
+     * 这段 listener 不会执行，WebSocket 帧大小由 {@code ChatWebSocketHandler} 的守卫与测试单独覆盖。
+     */
+    @Bean
+    public ServletListenerRegistrationBean<ServletContextListener> webSocketBufferListener() {
+        ServletContextListener listener = new ServletContextListener() {
+            @Override
+            public void contextInitialized(ServletContextEvent sce) {
+                Object container = sce.getServletContext()
+                        .getAttribute("jakarta.websocket.server.ServerContainer");
+                if (container instanceof jakarta.websocket.server.ServerContainer sc) {
+                    sc.setDefaultMaxTextMessageBufferSize(
+                            ChatWebSocketHandler.MAX_CHAT_FRAME_BYTES * 2);
+                    sc.setDefaultMaxBinaryMessageBufferSize(1024 * 1024);
+                    sc.setDefaultMaxSessionIdleTimeout(30 * 60 * 1000L);
+                }
+            }
+        };
+        return new ServletListenerRegistrationBean<>(listener);
     }
 }

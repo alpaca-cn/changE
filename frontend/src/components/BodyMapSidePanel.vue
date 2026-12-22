@@ -133,7 +133,20 @@ const shown = computed<ShownMuscle | null>(() => {
         <!-- 空列表不是空白：没有动作是一个可读的事实 -->
         <p v-else-if="exercises.length === 0" class="empty">这个肌群还没有动作。</p>
         <ul v-else class="exercise-list">
-          <li v-for="ex in exercises" :key="ex.id" class="exercise">{{ displayName(ex) }}</li>
+          <li v-for="ex in exercises" :key="ex.id">
+            <!-- 2026-12-22：这里以前是纯 <li> 文本，点不动——用户点 3D/2D 图上的肌群
+                 只能看到动作名字，打不开「动作做法」抽屉。改成按钮连到
+                 exercise-click，与训练页共用同一个详情抽屉。 -->
+            <button
+              type="button"
+              class="exercise"
+              :aria-label="`查看 ${displayName(ex)} 的做法`"
+              @click="emit('exercise-click', ex.id)"
+            >
+              <span class="ex-name">{{ displayName(ex) }}</span>
+              <span class="ex-go">看做法 →</span>
+            </button>
+          </li>
         </ul>
       </section>
     </template>

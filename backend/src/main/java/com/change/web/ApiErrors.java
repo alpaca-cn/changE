@@ -77,6 +77,14 @@ public class ApiErrors {
         return Map.of("error", message);
     }
 
+    /** 联网搜索失败（没配 key、被限流、网络不通）——同属「稍后重试或改配置」。 */
+    @ExceptionHandler(com.change.agent.WebSearchException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, Object> webSearchFailure(com.change.agent.WebSearchException e) {
+        String message = e.getMessage() == null ? "联网搜索失败，请稍后重试" : e.getMessage();
+        return Map.of("error", message);
+    }
+
     // ── 知识库（P3 / P4）────────────────────────────────────────────
 
     /**

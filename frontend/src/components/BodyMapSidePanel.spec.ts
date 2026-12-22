@@ -136,7 +136,7 @@ describe('人体图右侧面板 · 动作列表', () => {
   it('lists_the_exercise_names_and_falls_back_to_english', () => {
     const wrapper = mountPanel()
 
-    const names = wrapper.findAll('.exercise').map((li) => li.text())
+    const names = wrapper.findAll('.exercise .ex-name').map((li) => li.text())
     expect(names).toEqual(['杠铃卧推', 'ZZ Body Map Dumbbell Press'])
   })
 

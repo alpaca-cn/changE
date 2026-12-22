@@ -211,7 +211,7 @@ class AgentFoundationTest {
         // 而问题其实在调用方。挡在这里，报错能指出该改什么。
         AgentService svc = new AgentService(null, null,
                 new AgentSettingsStore(System.getProperty("java.io.tmpdir"), json),
-                null, null, null, json);
+                null, null, json, null);
         org.assertj.core.api.Assertions.assertThatThrownBy(
                         () -> svc.chat("看看", "https://example.com/a.jpg"))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -222,7 +222,7 @@ class AgentFoundationTest {
     void 空消息加空图是_400_级别的问题() {
         AgentService svc = new AgentService(null, null,
                 new AgentSettingsStore(System.getProperty("java.io.tmpdir"), json),
-                null, null, null, json);
+                null, null, json, null);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> svc.chat("   ", null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("说点什么");

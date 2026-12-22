@@ -1,6 +1,5 @@
 package com.change.agent;
 
-import com.change.service.ChangeLogService;
 import com.change.config.OrmColumnSupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,8 +19,7 @@ import java.util.Map;
  * 1. **工具白名单**：能被执行的东西只有 {@link AgentTools} 里那张表。这个类不解释 SQL、
  *    不拼表名，连"执行一段话"的能力都没有。
  * 2. **只允许新增与修改**：{@link AgentTools} 里没有任何 delete 工具。
- * 3. **每次改动进 ChangeLog 并可回退**：写入工具一律传 origin=agent，于是
- *    {@link #undoLast} 只要找"最近一条 agent 的改动"就能退掉。
+ * 3. **每次改动进 ChangeLog**：写入工具一律传 origin=agent，变更日志分得清谁写的。
  *
  * ## 为什么循环有上限
  *
@@ -31,8 +29,7 @@ import java.util.Map;
  *
  * ## 为什么写入不要求二次确认
  *
- * 设计文档没有要求确认，它要求的是**可回退**。所以这里让模型直接写、每条进日志、
- * 并提供 {@link #undoLast}。代价是一次误解析会真的落库——但撤得回来。
+ * 设计文档没有要求确认。这里让模型直接写、每条进日志（origin=agent，"改了什么"有记录可查）。
  * （若将来发现误写太频繁，再加"待确认"这一层；那是个产品决定，不是安全问题。）
  */
 @Service
@@ -46,21 +43,21 @@ public class AgentService {
     private final AgentTools tools;
     private final LlmClient llm;
     private final AgentSettingsStore settings;
-    private final ChangeLogService changeLog;
     private final JdbcTemplate jdbc;
     private final OrmColumnSupport orm;
     private final ObjectMapper json;
+    private final AttachmentExtractor attachments;
 
     public AgentService(AgentTools tools, LlmClient llm, AgentSettingsStore settings,
-                        ChangeLogService changeLog, JdbcTemplate jdbc, OrmColumnSupport orm,
-                        ObjectMapper json) {
+                        JdbcTemplate jdbc, OrmColumnSupport orm,
+                        ObjectMapper json, AttachmentExtractor attachments) {
         this.tools = tools;
         this.llm = llm;
         this.settings = settings;
-        this.changeLog = changeLog;
         this.jdbc = jdbc;
         this.orm = orm;
         this.json = json;
+        this.attachments = attachments;
     }
 
     /** 一次对话的结果。`tools` 是本轮真正执行过的工具名（顺序即执行顺序）。 */
@@ -135,9 +132,19 @@ public class AgentService {
      * 意味着传上来的就是能直接发给模型的形状，后端不用再解码、缩放、重编码一遍。
      */
     public ChatResult chat(String userMessage, String imageDataUrl, Long requestedSessionId) {
+        // webSearch=true 保持旧行为（非流式降级路径里若模型想用联网搜索，仍可用；主路径以 WS 帧的开关为准）
+        return chat(userMessage, imageDataUrl, requestedSessionId, true, List.of());
+    }
+
+    /**
+     * P8：非流式降级路径也支持联网开关与文件附件。
+     */
+    public ChatResult chat(String userMessage, String imageDataUrl, Long requestedSessionId,
+                           boolean webSearch, List<AgentAttachment> files) {
+        boolean hasFiles = files != null && !files.isEmpty();
         if ((userMessage == null || userMessage.isBlank())
-                && (imageDataUrl == null || imageDataUrl.isBlank())) {
-            throw new IllegalArgumentException("说点什么，或者发张图");
+                && (imageDataUrl == null || imageDataUrl.isBlank()) && !hasFiles) {
+            throw new IllegalArgumentException("说点什么，或者发张图片/文件");
         }
         if (imageDataUrl != null && !imageDataUrl.isBlank()
                 && !imageDataUrl.startsWith("data:image/")) {
@@ -166,16 +173,34 @@ public class AgentService {
         if (imageDataUrl != null && !imageDataUrl.isBlank() && text.isBlank()) {
             text = "看看这张图";   // 只发图不说话时给模型一个锚点，否则它可能回一句空话
         }
-        appendMessage(sessionId, "user", text, List.of());
+        List<AttachmentExtractor.Extracted> extracted = attachments == null || files == null
+                ? List.of() : attachments.extractAll(files);
+        if (text.isBlank() && !extracted.isEmpty()) {
+            text = "请阅读我上传的文件。";
+        }
+        String fileNames = extracted.stream().map(AttachmentExtractor.Extracted::name)
+                .reduce((a, b) -> a + "、" + b).orElse("");
+        String storedText = extracted.isEmpty() ? text
+                : (text + (text.isBlank() ? "" : "\n") + "（附件：" + fileNames + "）");
+        appendMessage(sessionId, "user", storedText, List.of());
 
         List<LlmClient.Turn> turns = new ArrayList<>(turnsFor(sessionId));
+        StringBuilder extra = new StringBuilder();
+        for (AttachmentExtractor.Extracted f : extracted) {
+            extra.append("\n\n").append(f.promptBlock());
+        }
+        String userText = extra.length() == 0 ? text : text + extra;
         if (imageDataUrl != null && !imageDataUrl.isBlank()) {
             // 历史里只有文字，图片只挂在**这一轮**上：把上一张图一直带进上下文
             // 会让每一轮都多消耗一份图片 token，而它对当前问题通常没用。
             turns.set(turns.size() - 1,
-                    LlmClient.Turn.userWithImage(text, List.of(imageDataUrl)));
+                    LlmClient.Turn.userWithImage(userText, List.of(imageDataUrl)));
+        } else if (extra.length() > 0) {
+            turns.set(turns.size() - 1, LlmClient.Turn.user(userText));
         }
-        List<LlmClient.ToolSpec> specs = tools.specs();
+        List<LlmClient.ToolSpec> specs = webSearch
+                ? tools.specs()
+                : tools.specs().stream().filter(s -> !"web_search".equals(s.name())).toList();
         List<String> executed = new ArrayList<>();
 
         for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -192,6 +217,9 @@ public class AgentService {
             for (LlmClient.ToolCall call : reply.toolCalls()) {
                 String result;
                 try {
+                    if ("web_search".equals(call.name()) && !webSearch) {
+                        throw new IllegalArgumentException("联网搜索没有开启：请打开输入框的「联网」开关后再试");
+                    }
                     result = tools.execute(call.name(), call.argumentsJson());
                     executed.add(call.name());
                 } catch (RuntimeException e) {
@@ -215,34 +243,6 @@ public class AgentService {
     /** 最近一轮对话的消息（用于打开页面时恢复上下文）。 */
     public List<Map<String, Object>> history() {
         return history(currentSession());
-    }
-
-    /**
-     * 回退智能体最近一次改动。
-     *
-     * <p>依据就是 change_log：找最近一条 origin=agent 且未回退的 insert/update，
-     * 交给 {@link ChangeLogService#undo}。用户的改动不会被它退掉——
-     * 这条边界是刻意划的：用户手动改的东西，智能体不该替他撤。
-     *
-     * @return 一句话说明撤了什么
-     * @throws IllegalStateException 没有可退的改动
-     */
-    public String undoLast() {
-        // 只找**当前用户**的智能体改动。V14 给 change_log 加了 user_id 但没有回填写路径，
-        // 这里的过滤此前是全局的：用户 B 点「撤销」会退掉用户 A 的智能体改动。
-        long userId = com.change.security.CurrentUser.requireId();
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, target_table, target_id FROM change_log "
-                        + "WHERE origin = ? AND undone = 0 AND user_id = ? ORDER BY id DESC LIMIT 1",
-                AgentTools.AGENT, userId);
-        if (rows.isEmpty()) {
-            throw new IllegalStateException("没有可回退的智能体改动");
-        }
-        Map<String, Object> row = rows.get(0);
-        long logId = ((Number) row.get("id")).longValue();
-        String table = String.valueOf(row.get("target_table"));
-        changeLog.undo(logId);
-        return "已回退：撤销了对 " + table + " 的一次改动。";
     }
 
     // ── 会话持久化 ────────────────────────────────────────────

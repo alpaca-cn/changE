@@ -197,10 +197,20 @@ body {
   90%, 100% { transform: translateX(130%); }
 }
 
-/* 文字选中、焦点环、滚动条也按主题上色——默认蓝色在这里不属于这套暖色。 */
+/* 文字选中、焦点环、滚动条也按主题上色——默认蓝色在这里不属于这套暖色。
+   选中态**不覆盖文字颜色**（color: inherit）：用户消息气泡、深色 hero 上是浅色字，
+   早先统一写成 color: var(--text) 后，在深色气泡里选中的字变成深字压在深底上，
+   几乎看不清（2026-12-22 用户反馈「选中文字看不清楚」）。背景半透明铜色，
+   浅底深字 / 深底浅字都能保住原有对比。 */
 ::selection {
-  background: color-mix(in srgb, var(--accent) 26%, transparent);
-  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: inherit;
+}
+/* 深色气泡里进一步加重底色，让浅色选区分明但不刺眼 */
+.msg.user::selection,
+.msg.user *::selection {
+  background: color-mix(in srgb, var(--accent) 62%, transparent);
+  color: var(--pill-ink);
 }
 :focus-visible {
   outline: 2px solid var(--accent);

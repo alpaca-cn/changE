@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppSidebar from './components/AppSidebar.vue'
 import AppToolbar from './components/AppToolbar.vue'
@@ -24,6 +24,28 @@ import AmbientBackdrop from './components/AmbientBackdrop.vue'
 
 const route = useRoute()
 const standalone = computed(() => route.meta.public === true)
+
+/**
+ * 切页回到顶部。
+ *
+ * `.workspace` 是唯一的滚动容器，路由切换时它不会重建 —— 浏览器会保留上一页的
+ * scrollTop（长页面滚到底再点侧栏，新页一进来就在半截）。2026-12-22 用户反馈
+ * 「饮食页没有记下来的接口、输入不了东西」，截图正是从「从其他日期复制」开始：
+ * 顶部的搜食物输入框与保存按钮被上一页的滚动位置顶出了视口。所以每次路径变化都
+ * 立刻把滚动位置归零（behavior: instant，账户页不会先滚一段动画）。
+ */
+const workspaceEl = ref<HTMLElement | null>(null)
+watch(
+  () => route.path,
+  () => {
+    // 立刻归零一次：旧页还在做离场动画时就已经把滚动容器拉回顶部，
+    // 新页挂载后不会再拿到上一页的 scrollTop。
+    if (workspaceEl.value !== null) workspaceEl.value.scrollTop = 0
+    void nextTick(() => {
+      if (workspaceEl.value !== null) workspaceEl.value.scrollTop = 0
+    })
+  },
+)
 </script>
 
 <template>
@@ -35,7 +57,7 @@ const standalone = computed(() => route.meta.public === true)
     <AppSidebar />
     <div class="main">
       <AppToolbar />
-      <main class="workspace">
+      <main ref="workspaceEl" class="workspace">
         <RouterView v-slot="{ Component }">
           <Transition name="page" mode="out-in">
             <div :key="route.path" class="page-host">
@@ -67,7 +89,6 @@ const standalone = computed(() => route.meta.public === true)
   flex: 1 1 auto;
   overflow-y: auto;
   overflow-x: hidden;
-  scroll-behavior: smooth;
 }
 .page-host { min-height: 100%; }
 

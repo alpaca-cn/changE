@@ -37,6 +37,11 @@ vi.mock('../lib/image', () => ({
   toImageDataUrl: vi.fn(async () => 'data:image/jpeg;base64,AAAA'),
 }))
 import { toImageDataUrl } from '../lib/image'
+vi.mock('../lib/file', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/file')>()
+  return { ...actual, fileToAttachment: vi.fn() }
+})
+import { fileToAttachment } from '../lib/file'
 
 const invokeMock = installFetchMock()
 
@@ -248,6 +253,7 @@ beforeEach(() => {
   globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket
   vi.mocked(toImageDataUrl).mockReset()
   vi.mocked(toImageDataUrl).mockResolvedValue('data:image/jpeg;base64,AAAA')
+  vi.mocked(fileToAttachment).mockReset()
 })
 
 afterEach(() => {
@@ -1391,11 +1397,14 @@ describe('智能体对话页 · 输入与撤销', () => {
     expect(ws.frames()).toEqual([{ type: 'chat', message: '第一行' }])
   })
 
-  it('只发图片：预览 → 用户消息（图片）→ chat 帧带 imageDataUrl；发送后清空', async () => {
+  it('只发图片：图片与其它文件走同一条附件通道（后端视觉模型转文字），带缩略图 chip；发送后清空', async () => {
     const { w, socket } = await mountAgent({ sessions: [] })
     const ws = socket()
     ws.open()
-    vi.mocked(toImageDataUrl).mockResolvedValueOnce('data:image/jpeg;base64,IMG')
+    // P8：前端不再把图片压成 imageDataUrl 直传（纯文本主模型会报错），而是与 pdf/docx 一样走 attachments
+    vi.mocked(fileToAttachment).mockResolvedValueOnce({
+      key: 'att-img', name: 'meal.png', mime: 'image/png', dataUrl: 'data:image/png;base64,IMG',
+    })
 
     const fileInput = w.find('.file-input')
     Object.defineProperty(fileInput.element, 'files', {
@@ -1405,27 +1414,33 @@ describe('智能体对话页 · 输入与撤销', () => {
     await fileInput.trigger('change')
     await flushPromises()
 
-    expect(toImageDataUrl).toHaveBeenCalledTimes(1)
-    expect(w.find('.preview img').attributes('src')).toBe('data:image/jpeg;base64,IMG')
-    // 只有图也能发
+    expect(fileToAttachment).toHaveBeenCalledTimes(1)
+    expect(w.find('.file-chip').text()).toContain('meal.png')
+    expect(w.find('.file-chip-thumb').attributes('src')).toBe('data:image/png;base64,IMG')
+    // 只有图片也能发
     expect(w.find('.send-btn').attributes('disabled')).toBeUndefined()
 
     await w.find('.send-btn').trigger('click')
     await flushPromises()
 
     expect(ws.frames()).toEqual([
-      { type: 'chat', message: '', imageDataUrl: 'data:image/jpeg;base64,IMG' },
+      {
+        type: 'chat',
+        message: '',
+        attachments: [{ name: 'meal.png', mime: 'image/png', dataUrl: 'data:image/png;base64,IMG' }],
+      },
     ])
     const user = w.find('.msg.user')
-    expect(user.text()).toContain('（图片）')
-    expect(user.find('.msg-image').attributes('src')).toBe('data:image/jpeg;base64,IMG')
-    expect(w.find('.preview').exists()).toBe(false)
+    expect(user.text()).toContain('（文件：meal.png）')
+    expect(user.find('.msg-file').text()).toBe('meal.png')
+    expect(user.find('.msg-image').exists()).toBe(false)
+    expect(w.find('.file-chip').exists()).toBe(false)
     expect((w.find('.composer-input').element as HTMLTextAreaElement).value).toBe('')
   })
 
-  it('图片处理失败时在输入区提示原因', async () => {
+  it('文件处理失败时在输入区提示原因', async () => {
     const { w } = await mountAgent({ sessions: [] })
-    vi.mocked(toImageDataUrl).mockRejectedValueOnce(new Error('这个文件不是图片'))
+    vi.mocked(fileToAttachment).mockRejectedValueOnce(new Error('「a.txt」是空文件'))
     const fileInput = w.find('.file-input')
     Object.defineProperty(fileInput.element, 'files', {
       value: [new File(['x'], 'a.txt', { type: 'text/plain' })],
@@ -1433,63 +1448,146 @@ describe('智能体对话页 · 输入与撤销', () => {
     })
     await fileInput.trigger('change')
     await flushPromises()
-    expect(w.find('.composer-error').text()).toContain('这个文件不是图片')
+    expect(w.find('.composer-error').text()).toContain('「a.txt」是空文件')
     expect(w.find('.preview').exists()).toBe(false)
+    expect(w.find('.file-chip').exists()).toBe(false)
   })
 
-  it('撤销上一步：成功显示后端提示、失败显示后端 error、生成中禁用，并注明删除类操作不可撤销', async () => {
-    let call = 0
-    const { w, socket } = await mountAgent({
-      sessions: [makeSession({ id: 11 })],
-      rules: [
-        [
-          on('POST', '/api/agent/undo'),
-          () => {
-            call += 1
-            if (call === 1) {
-              return { status: 200, body: { message: '已回退：撤销了对 workout_session 的一次改动。' } }
-            }
-            return { status: 400, body: { error: '没有可撤销的改动' } }
-          },
-        ],
-      ],
-    })
-    expect(w.find('.undo-hint').text()).toBe('删除类操作不可撤销')
-
-    await w.find('.undo-btn').trigger('click')
-    await flushPromises()
-    expect(w.find('.undo-note').text()).toContain('已回退：撤销了对 workout_session 的一次改动。')
-    expect(w.find('.undo-error').exists()).toBe(false)
-    const undoCall = reqs().find((r) => r.path === '/api/agent/undo')!
-    expect(undoCall.method).toBe('POST')
-    expect(undoCall.body).toBeUndefined()
-
-    await w.find('.undo-btn').trigger('click')
-    await flushPromises()
-    expect(w.find('.undo-error').text()).toContain('没有可撤销的改动')
+  it('撤销上一步入口已删除：页面上没有撤销按钮，文案也不再提回退', async () => {
+    const { w } = await mountAgent({ sessions: [makeSession({ id: 11 })] })
+    expect(w.find('.undo-btn').exists()).toBe(false)
     expect(w.find('.undo-note').exists()).toBe(false)
+    expect(w.find('.undo-error').exists()).toBe(false)
+    expect(w.text()).not.toContain('撤销上一步')
+    expect(w.find('.page-lead').text()).not.toContain('回退')
+    // 源码层面也保证不会再调用 /api/agent/undo
+    expect(agentViewSource).not.toContain('/api/agent/undo')
+    expect(agentViewSource).not.toContain('doUndo')
+    for (const r of reqs()) expect(r.path).not.toContain('/api/agent/undo')
+  })
 
-    // 生成中禁用
+  it('联网开关：默认关闭 → chat 帧不带 webSearch；点一下打开 → 带 webSearch:true，且同样在降级 REST 里传', async () => {
+    const { w, socket } = await mountAgent({ sessions: [] })
     const ws = socket()
     ws.open()
-    await w.find('.composer-input').setValue('你好')
+    const toggle = w.find('.web-btn')
+    expect(toggle.exists()).toBe(true)
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    expect(toggle.text()).toContain('联网')
+
+    await w.find('.composer-input').setValue('今天有什么新闻')
     await w.find('.send-btn').trigger('click')
     await flushPromises()
-    ws.emit({ type: 'start', generationId: 'g-9', sessionId: 11, userMessageId: 1 })
+    expect(ws.frames()).toEqual([{ type: 'chat', message: '今天有什么新闻' }])
+    ws.emit({ type: 'start', generationId: 'g-1', sessionId: 11, userMessageId: 1 })
+    ws.emit({ type: 'delta', content: '好的' })
+    ws.emit({ type: 'done', generationId: 'g-1', sessionId: 11, messageId: 2, elapsedMs: 100, tools: [], references: [], stopped: false })
     await flushPromises()
-    expect(w.find('.undo-btn').attributes('disabled')).toBeDefined()
-    ws.emit({
-      type: 'done',
-      generationId: 'g-9',
-      sessionId: 11,
-      messageId: 0,
-      elapsedMs: 100,
-      tools: [],
-      references: [],
-      stopped: false,
+
+    // 打开开关
+    await w.find('.web-btn').trigger('click')
+    expect(w.find('.web-btn').attributes('aria-checked')).toBe('true')
+    expect(w.find('.web-btn').classes()).toContain('on')
+    expect(w.find('.web-btn').text()).toContain('已开')
+    await w.find('.composer-input').setValue('今天有什么新闻')
+    await w.find('.send-btn').trigger('click')
+    await flushPromises()
+    // 第一轮 start 后已认到会话 11：第二轮帧里带 sessionId
+    expect(ws.frames().at(-1)).toEqual({ type: 'chat', message: '今天有什么新闻', sessionId: 11, webSearch: true })
+    ws.emit({ type: 'start', generationId: 'g-2', sessionId: 11, userMessageId: 3 })
+    ws.emit({ type: 'delta', content: '查到' })
+    ws.emit({ type: 'done', generationId: 'g-2', sessionId: 11, messageId: 4, elapsedMs: 100, tools: ['web_search'], references: [], stopped: false })
+    await flushPromises()
+    expect(w.findAll('.tool-chip').at(-1)!.text()).toContain('联网搜索')
+    expect(w.findAll('.tool-chip').at(-1)!.text()).toContain('已调用')
+  })
+
+  it('文件按钮：可以选 pdf/docx/txt 等文件（不再只收图片）；选完显示文件名 chip，可移除；发送后出现在用户气泡并进入 chat 帧 attachments', async () => {
+    const { w, socket } = await mountAgent({ sessions: [] })
+    const ws = socket()
+    ws.open()
+    const input = w.find('.file-input')
+    // accept 包含 pdf / docx / txt / 图片
+    const accept = input.attributes('accept') ?? ''
+    expect(accept).toContain('.pdf')
+    expect(accept).toContain('.docx')
+    expect(accept).toContain('.txt')
+    expect(accept).toContain('.png')
+    expect(accept).toContain('.jpg')
+    expect(w.find('.attach-btn').text()).toBe('文件')
+
+    vi.mocked(fileToAttachment).mockResolvedValueOnce({
+      key: 'att-1', name: '训练计划.pdf', mime: 'application/pdf', dataUrl: 'data:application/pdf;base64,JVBERg==',
     })
+    Object.defineProperty(input.element, 'files', {
+      value: [new File(['x'], '训练计划.pdf', { type: 'application/pdf' })],
+      configurable: true,
+    })
+    await input.trigger('change')
     await flushPromises()
-    expect(w.find('.undo-btn').attributes('disabled')).toBeUndefined()
+    expect(fileToAttachment).toHaveBeenCalledTimes(1)
+    expect(w.find('.file-chip').text()).toContain('训练计划.pdf')
+    // 只有文件、没有文字也能发
+    expect(w.find('.send-btn').attributes('disabled')).toBeUndefined()
+
+    // 再选一个并移除
+    vi.mocked(fileToAttachment).mockResolvedValueOnce({
+      key: 'att-2', name: 'notes.txt', mime: 'text/plain', dataUrl: 'data:text/plain;base64,aGk=',
+    })
+    Object.defineProperty(input.element, 'files', {
+      value: [new File(['hi'], 'notes.txt', { type: 'text/plain' })],
+      configurable: true,
+    })
+    await input.trigger('change')
+    await flushPromises()
+    expect(w.findAll('.file-chip')).toHaveLength(2)
+    await w.find('.file-chip-remove').trigger('click')
+    expect(w.findAll('.file-chip')).toHaveLength(1)
+    expect(w.find('.file-chip').text()).toContain('notes.txt')
+
+    await w.find('.send-btn').trigger('click')
+    await flushPromises()
+    expect(ws.frames()).toEqual([
+      {
+        type: 'chat',
+        message: '',
+        attachments: [{ name: 'notes.txt', mime: 'text/plain', dataUrl: 'data:text/plain;base64,aGk=' }],
+      },
+    ])
+    // 用户气泡：纯文件消息显示（文件：…）并列出文件名 chip；输入区清空
+    const user = w.find('.msg.user')
+    expect(user.text()).toContain('（文件：notes.txt）')
+    expect(user.find('.msg-file').text()).toBe('notes.txt')
+    expect(w.findAll('.file-chip')).toHaveLength(0)
+  })
+
+  it('文件选择失败（类型不支持/太大）在输入区显示原因；一次最多 3 个', async () => {
+    const { w } = await mountAgent({ sessions: [] })
+    const input = w.find('.file-input')
+    vi.mocked(fileToAttachment).mockRejectedValueOnce(new Error('不支持「.exe」文件。可以选：.png / .jpg / .pdf / .docx / .txt'))
+    Object.defineProperty(input.element, 'files', {
+      value: [new File(['x'], 'setup.exe', { type: 'application/octet-stream' })],
+      configurable: true,
+    })
+    await input.trigger('change')
+    await flushPromises()
+    expect(w.find('.composer-error').text()).toContain('不支持「.exe」文件')
+    expect(w.find('.file-chip').exists()).toBe(false)
+
+    // 3 个后第 4 个被拒（即使 mock 成功也不该再加）
+    for (let i = 1; i <= 4; i++) {
+      vi.mocked(fileToAttachment).mockResolvedValueOnce({
+        key: `att-${i}`, name: `f${i}.txt`, mime: 'text/plain', dataUrl: 'data:text/plain;base64,aGk=',
+      })
+      Object.defineProperty(input.element, 'files', {
+        value: [new File(['hi'], `f${i}.txt`, { type: 'text/plain' })],
+        configurable: true,
+      })
+      await input.trigger('change')
+      await flushPromises()
+    }
+    expect(w.findAll('.file-chip')).toHaveLength(3)
+    expect(w.find('.composer-error').text()).toContain('一次最多带 3 个文件')
   })
 })
 
@@ -2016,7 +2114,7 @@ describe('智能体对话页 · 侧栏删除按钮与输入提示', () => {
     expect(placeholder).toBe('说点什么…')
     expect(placeholder).not.toContain('Shift+Enter')
     const footer = w.find('.composer-hint').text()
-    expect(footer).toContain('Enter 发送 · Shift+Enter 换行 · 图片仅本轮有效')
+    expect(footer).toContain('Enter 发送 · Shift+Enter 换行 · 图片 / 文件仅本轮有效')
     expect(footer).not.toContain('历史里不保留图片')
 
     // 有当前会话时用「继续对话…」（同样不带键盘提示）
@@ -2025,7 +2123,7 @@ describe('智能体对话页 · 侧栏删除按钮与输入提示', () => {
     const { w: withSession } = await mountAgent({ sessions: [makeSession({ id: 11 })] })
     expect(withSession.find('.composer-input').attributes('placeholder')).toBe('继续对话…')
     expect(withSession.find('.composer-hint').text()).toContain(
-      'Enter 发送 · Shift+Enter 换行 · 图片仅本轮有效',
+      'Enter 发送 · Shift+Enter 换行 · 图片 / 文件仅本轮有效',
     )
   })
 })
