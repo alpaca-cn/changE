@@ -79,6 +79,7 @@ const OLD_BACKUP = {
 
 interface MountOpts {
   role?: string | null
+  goal?: { kcal: number | null; protein: number | null; carb: number | null; fat: number | null; updatedAt: string | null }
   config?: unknown
   rules?: Rule[]
   backups?: unknown[]
@@ -97,6 +98,7 @@ async function mountSettings(opts: MountOpts = {}) {
     [on('GET', '/api/agent/config'), () => ({ status: 200, body: opts.config ?? ADMIN_CONFIG })],
     [on('GET', '/api/backup/info'), () => ({ status: 200, body: BACKUP_INFO })],
     [on('GET', '/api/backup'), () => ({ status: 200, body: opts.backups ?? [] })],
+    [on('GET', '/api/goals'), () => ({ status: 200, body: opts.goal ?? { kcal: null, protein: null, carb: null, fat: null, updatedAt: null } })],
   ]
   dispatch(rules)
   const router = createRouter({
@@ -343,9 +345,9 @@ describe('设置页 · 普通用户（只读）', () => {
     expect(readonly.text()).toContain('当前模型')
     expect(readonly.text()).toContain('deepseek-chat')
 
-    // 没有任何可编辑的模型配置控件
-    expect(w.find('input').exists()).toBe(false)
-    expect(w.find('select').exists()).toBe(false)
+    // 只读区里没有任何可编辑的模型配置控件（P9 起全局 .goal-kcal 等目标输入框在别的区块，不算模型配置）
+    expect(readonly.find('input').exists()).toBe(false)
+    expect(readonly.find('select').exists()).toBe(false)
     expect(w.find('input[type="password"]').exists()).toBe(false)
     expect(w.find('.save-config-btn').exists()).toBe(false)
     expect(w.find('.fetch-models-btn').exists()).toBe(false)
@@ -370,7 +372,7 @@ describe('设置页 · 普通用户（只读）', () => {
     expect(readonly.text()).toContain('模型由管理员统一配置')
     expect(readonly.text()).toContain('还没配置')
     expect(readonly.text()).toContain('请联系管理员在设置中配置模型')
-    expect(w.find('input').exists()).toBe(false)
+    expect(readonly.find('input').exists()).toBe(false)
     expect(w.find('.save-config-btn').exists()).toBe(false)
     expect(w.find('.fetch-models-btn').exists()).toBe(false)
   })
@@ -389,7 +391,7 @@ describe('设置页 · 普通用户（只读）', () => {
     })
     expect(withBase.findAll('.readonly-row')).toHaveLength(3)
     expect(withBase.find('.readonly-config').text()).toContain('https://a/v1')
-    expect(withBase.find('input').exists()).toBe(false)
+    expect(withBase.find('.readonly-config').find('input').exists()).toBe(false)
   })
 
   it('currentUser 为空时按非管理员处理（只读，不暴露管理员表单）', async () => {
@@ -449,5 +451,86 @@ describe('设置页 · 普通用户（只读）', () => {
     expect(w.find('.restore').text()).toContain('change.db')
     // 备份动作没有碰模型配置
     expect(reqs().some((r) => r.method === 'POST' && r.path === '/api/agent/config')).toBe(false)
+  })
+})
+
+// ── P9：每日营养目标（每个用户自己的，与角色无关） ──────────────────
+
+describe('设置页 · 每日目标', () => {
+  it('管理员看到「每日目标」一节，回填已保存的四个数；留空项为空串', async () => {
+    const { w } = await mountSettings({ goal: { kcal: 2100, protein: 140, carb: null, fat: null, updatedAt: '2026-12-25T20:00:00' } })
+    expect(w.text()).toContain('每日目标')
+    expect((w.find('.goal-kcal').element as HTMLInputElement).value).toBe('2100')
+    expect((w.find('.goal-protein').element as HTMLInputElement).value).toBe('140')
+    expect((w.find('.goal-carb').element as HTMLInputElement).value).toBe('')
+    expect((w.find('.goal-fat').element as HTMLInputElement).value).toBe('')
+    // 没改动时保存按钮禁用
+    expect(w.find('.goal-save').attributes('disabled')).toBeDefined()
+  })
+
+  it('普通用户也能改目标（模型仍只读）', async () => {
+    const { w } = await mountSettings({ role: 'USER' })
+    expect(w.find('.goal-save').exists()).toBe(true)
+    expect(w.find('.save-config-btn').exists()).toBe(false)
+    await w.find('.goal-kcal').setValue('1800')
+    expect(w.find('.goal-save').attributes('disabled')).toBeUndefined()
+  })
+
+  it('保存发 PUT /api/goals，空输入 → null，成功后显示已保存', async () => {
+    let sent: unknown = null
+    const { w } = await mountSettings({
+      rules: [[(r: Req) => r.method === 'PUT' && r.path === '/api/goals', (r: Req) => { sent = JSON.parse(r.body ?? '{}'); return { status: 200, body: { ...(sent as object), updatedAt: '2026-12-25T20:10:00' } } }]],
+    })
+    await w.find('.goal-kcal').setValue('1950')
+    await w.find('.goal-protein').setValue('150.5')
+    await w.find('.goal-form').trigger('submit')
+    await flushPromises()
+    expect(sent).toEqual({ kcal: 1950, protein: 150.5, carb: null, fat: null })
+    expect(w.find('.goal-actions .ok').text()).toBe('已保存')
+  })
+
+  it('非数字 / 负数在输入区提示，不发请求', async () => {
+    const { w } = await mountSettings()
+    const before = reqs().filter((r) => r.path === '/api/goals').length
+    await w.find('.goal-kcal').setValue('abc')
+    await w.find('.goal-form').trigger('submit')
+    await flushPromises()
+    expect(w.find('.goal-actions .err').text()).toContain('热量目标要填数字')
+    expect(reqs().filter((r) => r.path === '/api/goals' && r.method === 'PUT')).toHaveLength(0)
+    await w.find('.goal-kcal').setValue('-5')
+    await w.find('.goal-form').trigger('submit')
+    await flushPromises()
+    expect(w.find('.goal-actions .err').text()).toContain('不能为负数')
+    expect(reqs().filter((r) => r.path === '/api/goals' && r.method === 'PUT')).toHaveLength(0)
+    expect(before).toBe(1)
+  })
+
+  it('后端拒绝（如超上限）时显示后端中文原因', async () => {
+    const { w } = await mountSettings({
+      rules: [[(r: Req) => r.method === 'PUT' && r.path === '/api/goals', () => ({ status: 400, body: { error: '热量目标太大了（最多 10000），留空表示不设这一项' } })]],
+    })
+    await w.find('.goal-kcal').setValue('20000')
+    await w.find('.goal-form').trigger('submit')
+    await flushPromises()
+    expect(w.find('.goal-actions .err').text()).toContain('热量目标太大了')
+  })
+
+  it('清空目标发 DELETE /api/goals，输入框清空', async () => {
+    const { w } = await mountSettings({
+      goal: { kcal: 2100, protein: 140, carb: 240, fat: 65, updatedAt: '2026-12-25T20:00:00' },
+      rules: [[(r: Req) => r.method === 'DELETE' && r.path === '/api/goals', () => ({ status: 200, body: { cleared: true } })]],
+    })
+    await w.find('.goal-clear').trigger('click')
+    await flushPromises()
+    expect(reqs().some((r) => r.method === 'DELETE' && r.path === '/api/goals')).toBe(true)
+    expect(w.find('.goal-actions .ok').text()).toBe('已清空目标')
+    // 清空后父组件会重新 GET（真实后端此时返回全 null，输入框随之清空）；这里 mock 的 GET 仍返回旧值，
+    // 所以只断言「发出了 DELETE」与提示，不把 mock 的假数据当真实行为来断言。
+  })
+
+  it('目标读取失败不影响模型与备份区，错误单独显示', async () => {
+    const { w } = await mountSettings({ rules: [[(r: Req) => r.method === 'GET' && r.path === '/api/goals', () => ({ status: 500, body: { error: '数据库开小差了' } })]] })
+    expect(w.find('.goal-block .err').text()).toContain('数据库开小差了')
+    expect(w.find('.save-config-btn').exists()).toBe(true)
   })
 })

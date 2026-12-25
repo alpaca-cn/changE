@@ -185,7 +185,9 @@ class MigrationTest {
                         "16:-716859884",
                         // V17（P5：chat_message 加 stopped，历史里仍能标「已停止」）。
                         // 与 V16 分开而不是改 V16：本机/已跑过 V16 的开发库能平滑升上来。
-                        "17:1961849558");
+                        "17:1961849558",
+                        // V18（P9：每日营养目标 user_goal）。如约变红后从实跑库里读出并钉死。
+                        "18:768172801");
     }
 
     private String readMigration(String fileName) {

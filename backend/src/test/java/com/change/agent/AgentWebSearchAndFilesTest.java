@@ -109,7 +109,7 @@ class AgentWebSearchAndFilesTest extends com.change.security.LoggedInTestBase {
         try {
             WebSearchClient stub = new WebSearchClient(json,
                     "http://127.0.0.1:" + server.getAddress().getPort(), "k", "qwen-flash", 10);
-            AgentTools t = new AgentTools(null, null, null, null, null, null, null, stub, json);
+            AgentTools t = new AgentTools(null, null, null, null, null, null, null, stub, null, json);
             String out = t.execute("web_search", "{\"query\":\"今天天气\"}");
             var node = json.readTree(out);
             assertThat(node.path("summary").asText()).contains("5 度");

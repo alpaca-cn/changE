@@ -6,6 +6,7 @@ import VolumePanel from '../components/VolumePanel.vue'
 import { dailyNutrition, type DailyNutrition } from '../api/nutrition'
 import vReveal from '../directives/reveal'
 import { recentSessions, weeklyVolume, type SessionSummary, type WeeklyVolume } from '../api/training'
+import { getGoal, goalPercent, goalRemaining, goalTone, type DailyGoal, type GoalTone } from '../api/goals'
 // 用户提供的素材。走 Vite 的静态资源管线（不是 public/），这样文件名会带 hash，
 // 也不会被 release 资源检查漏掉。
 import heroImg from '../assets/hero/pose-night.jpg'
@@ -20,6 +21,30 @@ const sessionsError = ref<string | null>(null)
 /** 今天吃了多少。**不传日期**——「今天」由后端决定（前端自己算会在跨零点/跨时区时和后端不一致）。 */
 const intake = ref<DailyNutrition | null>(null)
 const intakeError = ref<string | null>(null)
+
+/** P9：每日营养目标。没设过 → 四项全 null；读取失败按「没设」处理（不拖垮今天的其它卡片）。 */
+const goal = ref<DailyGoal | null>(null)
+
+/** 热量进度：{ pct, tone, remaining }；没有热量目标时 null。 */
+const kcalProgress = computed(() => {
+  const g = goal.value
+  if (g === null || g.kcal === null) return null
+  const eaten = intake.value?.nutrition.kcal ?? 0
+  return { pct: goalPercent(eaten, g.kcal) ?? 0, tone: goalTone(eaten, g.kcal) as GoalTone, remaining: goalRemaining(eaten, g.kcal) ?? 0, goal: g.kcal, eaten }
+})
+
+/** 三项宏量的进度（只列设了目标的那几项）。 */
+const macroProgress = computed(() => {
+  const g = goal.value
+  const n = intake.value?.nutrition
+  if (g === null || n === undefined) return []
+  const rows: Array<{ key: 'protein' | 'carb' | 'fat'; label: string; eaten: number; goal: number | null; pct: number | null; tone: GoalTone | null; remaining: number | null }> = [
+    { key: 'protein', label: '蛋白', eaten: n.protein, goal: g.protein, pct: goalPercent(n.protein, g.protein), tone: goalTone(n.protein, g.protein), remaining: goalRemaining(n.protein, g.protein) },
+    { key: 'carb', label: '碳水', eaten: n.carb, goal: g.carb, pct: goalPercent(n.carb, g.carb), tone: goalTone(n.carb, g.carb), remaining: goalRemaining(n.carb, g.carb) },
+    { key: 'fat', label: '脂肪', eaten: n.fat, goal: g.fat, pct: goalPercent(n.fat, g.fat), tone: goalTone(n.fat, g.fat), remaining: goalRemaining(n.fat, g.fat) },
+  ]
+  return rows.filter((r) => r.goal !== null)
+})
 
 /**
  * 本周训练次数。
@@ -86,6 +111,12 @@ async function load() {
   } catch (e) {
     intake.value = null
     intakeError.value = reason(e)
+  }
+  // 目标单独 try/catch：读不到目标只当「没设」，不能把今天吃了多少也拖成空白
+  try {
+    goal.value = await getGoal()
+  } catch {
+    goal.value = null
   }
 }
 
@@ -178,6 +209,26 @@ onMounted(() => {
             <span>蛋白 <b>{{ intake?.nutrition.protein ?? 0 }}</b> g</span>
             <span>碳水 <b>{{ intake?.nutrition.carb ?? 0 }}</b> g</span>
             <span>脂肪 <b>{{ intake?.nutrition.fat ?? 0 }}</b> g</span>
+          </div>
+
+          <!-- P9：设了目标才画进度。热量一条主进度 + 设了目标的宏量各一小条。 -->
+          <div v-if="kcalProgress" class="goal-progress" :class="`tone-${kcalProgress.tone}`">
+            <div class="goal-row">
+              <span class="goal-label">热量目标 {{ kcalProgress.goal }} 千卡</span>
+              <span class="goal-remain">
+                {{ kcalProgress.remaining > 0 ? `还差 ${kcalProgress.remaining} 千卡` : kcalProgress.remaining < 0 ? `超出 ${Math.abs(kcalProgress.remaining)} 千卡` : '正好达标' }}
+              </span>
+            </div>
+            <div class="goal-bar" role="progressbar" :aria-valuenow="kcalProgress.pct" aria-valuemin="0" aria-valuemax="100" :aria-label="`热量进度 ${kcalProgress.pct}%`">
+              <span class="goal-fill" :style="{ width: kcalProgress.pct + '%' }" />
+            </div>
+            <div v-if="macroProgress.length > 0" class="goal-macros">
+              <div v-for="m in macroProgress" :key="m.key" class="goal-macro" :class="`tone-${m.tone}`">
+                <span class="gm-name">{{ m.label }}</span>
+                <span class="gm-bar"><i :style="{ width: (m.pct ?? 0) + '%' }" /></span>
+                <span class="gm-num">{{ Math.round(m.eaten) }}<small>/{{ m.goal }}</small></span>
+              </div>
+            </div>
           </div>
         </template>
       </div>
@@ -356,7 +407,8 @@ onMounted(() => {
 
 .macros {
   display: flex;
-  gap: var(--gap-md);
+  flex-wrap: wrap;
+  gap: 4px var(--gap-md);
   margin-top: var(--gap-md);
   font-size: 11px;
   color: var(--text-dim);
@@ -364,6 +416,28 @@ onMounted(() => {
 .macros b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .err { color: var(--danger); }
+
+/* ── P9：每日目标进度 ─────────────────────────────────────── */
+.goal-progress { margin-top: var(--gap-sm); padding-top: var(--gap-sm); border-top: var(--line-width) solid var(--line-soft); }
+.goal-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--gap-sm); }
+.goal-label { font-size: 10px; letter-spacing: 0.06em; color: var(--eyebrow); }
+.goal-remain { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.goal-bar { height: 5px; margin-top: 5px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
+.goal-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 420ms var(--ease-out); }
+.goal-progress.tone-near .goal-fill { background: var(--ok); }
+.goal-progress.tone-over .goal-fill { background: var(--danger); }
+.goal-progress.tone-over .goal-remain { color: var(--danger); }
+.goal-progress.tone-near .goal-remain { color: var(--ok); }
+.goal-macros { display: flex; flex-wrap: wrap; gap: 4px var(--gap-md); margin-top: 7px; }
+.goal-macro { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.goal-macro { display: flex; align-items: center; gap: 4px; font-size: 10px; color: var(--text-dim); min-width: 0; }
+.gm-name { flex: none; }
+.gm-bar { flex: 1 1 auto; height: 3px; border-radius: 999px; background: var(--line-soft); overflow: hidden; min-width: 14px; }
+.gm-bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width 420ms var(--ease-out); }
+.goal-macro.tone-near .gm-bar i { background: var(--ok); }
+.goal-macro.tone-over .gm-bar i { background: var(--danger); }
+.gm-num { flex: none; font-variant-numeric: tabular-nums; }
+.gm-num small { color: var(--eyebrow); font-size: 9px; }
 
 /* 概览卡里的数字、圆环与条目给一点呼应：进入后环形描边从 0 画起 */
 .ring circle:nth-child(2) {

@@ -52,3 +52,27 @@ export interface ExerciseProgress {
 export async function progress(exerciseId: number): Promise<ExerciseProgress> {
   return (await callApi('GET', `/api/progress/${exerciseId}`)) as ExerciseProgress
 }
+
+/**
+ * 个人纪录（P9）。`GET /api/progress/personal-records?exerciseId=`。
+ *
+ * 各字段都可能为 null：从没练过、或那天所有组都不足以估算 1RM（例如全是 15 次以上）。
+ * 日期是 `YYYY-MM-DD`，语义是「第一次做到这个数的那天」（并列取更早）。
+ */
+export interface PersonalRecords {
+  exerciseId: number
+  nameEn: string
+  nameZh: string | null
+  bestE1rm: number | null
+  bestE1rmDate: string | null
+  bestWeight: number | null
+  bestWeightReps: number | null
+  bestWeightDate: string | null
+  bestVolume: number | null
+  bestVolumeDate: string | null
+  sessions: number
+}
+
+export async function personalRecords(exerciseId: number): Promise<PersonalRecords> {
+  return (await callApi('GET', `/api/progress/personal-records?exerciseId=${exerciseId}`)) as PersonalRecords
+}

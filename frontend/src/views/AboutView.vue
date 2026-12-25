@@ -102,7 +102,7 @@ h2 { font-size: 26px; margin: var(--gap-sm) 0 var(--gap-md); }
   border-radius: var(--radius);
   border: var(--line-width) solid var(--line);
 }
-.cap { padding-top: var(--gap-sm); }
+.cap { padding-top: var(--gap-sm); min-width: 0; }
 .cap .who { margin: 0; font-size: 13px; }
 .cap .note { margin: 6px 0 0; font-size: 11px; color: var(--eyebrow); line-height: 1.7; }
 
@@ -126,4 +126,10 @@ h3 { font-size: 15px; }
 
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .tip { margin-top: var(--gap-md); color: var(--eyebrow); }
+
+/* P9：窄屏时画与说明竖排，图不再把说明挤成一列一个字 */
+@media (max-width: 720px) {
+  .hero { flex-direction: column; gap: var(--gap-md); }
+  .hero img { width: min(240px, 100%); }
+}
 </style>

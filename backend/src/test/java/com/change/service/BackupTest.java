@@ -71,7 +71,9 @@ class BackupTest {
             assertThat(counts[0]).isGreaterThanOrEqualTo(17);
             // **一致性证明**：备份里的行数与源库一模一样。
             // 只看「文件非空」是不够的——拷到一半的库也能非空，但会少几行。
-            Integer live = jdbc.queryForObject("SELECT COUNT(*) FROM body_metric", Integer.class);
+            // P9：原来这里拿备份里的 exercise 行数去比源库的 body_metric 行数——两张不同的表，
+            // 之前只是碰巧都为 0 才绿。现在测试会往 exercise 插动作，必须同表对比才是真正的一致性证明。
+            Integer live = jdbc.queryForObject("SELECT COUNT(*) FROM exercise", Integer.class);
             assertThat(counts[1]).isEqualTo(live == null ? 0 : live);
         } finally {
             Files.deleteIfExists(f);

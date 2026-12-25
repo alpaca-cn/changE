@@ -49,6 +49,7 @@ public class AgentTools {
     private final ObjectMapper json;
     private final Map<String, Tool> tools;
     private final WebSearchClient webSearch;
+    private final com.change.service.GoalService goals;
 
     /** 一个工具 = 给模型看的定义 + 真正执行它。 */
     private record Tool(LlmClient.ToolSpec spec, Runner run) {}
@@ -62,9 +63,11 @@ public class AgentTools {
     public AgentTools(WeeklyVolumeService volume, WorkoutService workouts,
                       NutritionService nutrition, ExerciseQueryService exercises,
                       FoodQueryService foods, BodyMetricService metrics,
-                      KbSearchService knowledge, WebSearchClient webSearch, ObjectMapper json) {
+                      KbSearchService knowledge, WebSearchClient webSearch,
+                      com.change.service.GoalService goals, ObjectMapper json) {
         this.json = json;
         this.webSearch = webSearch;
+        this.goals = goals;
         Map<String, Tool> m = new LinkedHashMap<>();
 
         // ── 只读 ──────────────────────────────────────────────
@@ -76,9 +79,15 @@ public class AgentTools {
                 schema(Map.of()),
                 a -> write(workouts.recentSessions().stream().limit(LIST_LIMIT).toList()));
 
-        put(m, "today_nutrition", "查今天的总热量与三大营养素，以及吃了几餐几条。",
+        put(m, "today_nutrition", "查今天的总热量与三大营养素、吃了几餐几条，以及用户设的每日目标（goal，可为 null 的字段表示没设那一项）。"
+                        + "用户问「今天还差多少」「蛋白够不够」时用它；回答里要算还差多少，就自己用 目标 - 已吃 算，别编目标。",
                 schema(Map.of()),
-                a -> write(nutrition.daily(LocalDate.now())));
+                a -> {
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("nutrition", nutrition.daily(LocalDate.now()));
+                    out.put("goal", goals == null ? null : goals.current());
+                    return write(out);
+                });
 
         put(m, "search_exercises", "按中英文名搜动作，返回 id 与名字。写训练前先用它拿到 exerciseId。",
                 schema(Map.of("query", stringProp("中文名或英文名的一部分，例如 卧推 / bench"))),

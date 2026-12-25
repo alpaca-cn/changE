@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { searchExercises, type ExerciseSummary } from '../api/training'
-import { progress, type ExerciseProgress, type ProgressPoint } from '../api/progress'
+import { personalRecords, progress, type ExerciseProgress, type PersonalRecords, type ProgressPoint } from '../api/progress'
 import MetricSpark from '../components/MetricSpark.vue'
 import { groupByType, type MetricSeries } from './metric-series'
 import { listMetrics } from '../api/body'
@@ -120,6 +120,35 @@ const data = ref<ExerciseProgress | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
 
+/**
+ * P9：个人纪录（估算 1RM 最高 / 最大重量 / 单次最大吨位与各自第一次做到的日期）。
+ * 与曲线一起取：两者都只要 id，任何一个失败不该把另一个也抹掉。
+ */
+const records = ref<PersonalRecords | null>(null)
+const recordsError = ref<string | null>(null)
+
+/** 纪录只展示「有值」的项；估不出 1RM 或没有最大重量时对应卡片不出现，不显示 0 的假纪录。 */
+const recordItems = computed(() => {
+  const r = records.value
+  if (r === null) return []
+  const out: Array<{ key: string; label: string; value: string; unit: string; date: string | null; note: string }> = []
+  if (r.bestE1rm !== null) {
+    out.push({ key: 'e1rm', label: '估算 1RM 最高', value: formatNum(r.bestE1rm), unit: 'kg', date: r.bestE1rmDate, note: 'Epley 公式（12 次以内）' })
+  }
+  if (r.bestWeight !== null) {
+    out.push({ key: 'weight', label: '最大重量', value: formatNum(r.bestWeight), unit: 'kg', date: r.bestWeightDate, note: r.bestWeightReps ? `那一组做了 ${r.bestWeightReps} 次` : '' })
+  }
+  if (r.bestVolume !== null) {
+    out.push({ key: 'volume', label: '单次最大吨位', value: formatNum(r.bestVolume, 0), unit: 'kg', date: r.bestVolumeDate, note: '该动作一天里的 重量×次数 之和' })
+  }
+  return out
+})
+
+function formatNum(n: number, digits = 1): string {
+  const r = Math.round(n * 10 ** digits) / 10 ** digits
+  return Number.isInteger(r) ? String(r) : r.toFixed(digits).replace(/0+$/, '').replace(/\.$/, '')
+}
+
 // 连点两个动作时，先发的响应可能后到：用序号丢掉过期的那一份。
 let requestSeq = 0
 let searchSeq = 0
@@ -156,8 +185,14 @@ async function pick(ex: ExerciseSummary) {
   selected.value = ex
   data.value = null
   error.value = null
+  records.value = null
+  recordsError.value = null
   loading.value = true
   const seq = ++requestSeq
+  // 个人纪录与曲线并行取：互不拖累（纪录失败只是不显示纪录块，曲线照常画）
+  const recordsPromise = personalRecords(ex.id)
+    .then((r) => { if (seq === requestSeq) { records.value = r; recordsError.value = null } })
+    .catch((e) => { if (seq === requestSeq) { records.value = null; recordsError.value = reason(e) } })
   try {
     const result = await progress(ex.id)
     if (seq !== requestSeq) return
@@ -169,6 +204,7 @@ async function pick(ex: ExerciseSummary) {
   } finally {
     if (seq === requestSeq) loading.value = false
   }
+  await recordsPromise
 }
 
 const points = computed<ProgressPoint[]>(() => data.value?.points ?? [])
@@ -318,6 +354,17 @@ onMounted(() => {
         每个点是一个训练日，横轴按训练先后排列。估算 1RM 取每天最好的一组；总容量是吨位
         （重量×次数之和），不是组数。某天估不出 1RM 时那条线会断开，不补 0。
       </p>
+
+      <!-- P9：个人纪录。只展示有值的项；没有纪录（全是未完成组）时整块不出现。 -->
+      <section v-if="recordItems.length > 0" class="pr-grid" aria-label="个人纪录">
+        <div v-for="r in recordItems" :key="r.key" class="pr-card" :data-pr="r.key">
+          <span class="pr-label">{{ r.label }}</span>
+          <span class="pr-value">{{ r.value }}<small>{{ r.unit }}</small></span>
+          <span class="pr-date">{{ r.date ? `首次做到 ${r.date}` : '—' }}</span>
+          <span class="pr-note">{{ r.note }}</span>
+        </div>
+      </section>
+      <p v-else-if="recordsError" class="dim pr-err">个人纪录这次没取到：{{ recordsError }}</p>
 
       <div class="charts">
         <figure v-for="chart in charts" :key="chart.key" class="chart" :data-series="chart.key">
@@ -480,6 +527,24 @@ input {
 .err { color: var(--danger); }
 
 .chart-svg { display: block; width: 100%; height: auto; aspect-ratio: 320 / 100; }
+
+/* ── P9：个人纪录卡片 ─────────────────────────────────────── */
+.pr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--gap-sm); margin-bottom: var(--gap-md); }
+.pr-card {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: var(--gap-sm) var(--gap-md);
+  border: var(--line-width) solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.pr-label { font-size: 10px; letter-spacing: 0.05em; color: var(--eyebrow); text-transform: uppercase; }
+.pr-value { font-size: 24px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.pr-value small { margin-left: 4px; font-size: 11px; font-weight: 400; color: var(--eyebrow); }
+.pr-date { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.pr-note { font-size: 10px; color: var(--eyebrow); }
+.pr-err { font-size: 12px; margin-bottom: var(--gap-sm); }
+
 .grid { stroke: var(--line); stroke-width: 1; }
 .dot { stroke: none; }
 

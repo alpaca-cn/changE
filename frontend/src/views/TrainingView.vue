@@ -19,6 +19,7 @@ import {
   emptyRow,
   lastPerformanceNote,
   rowsFromLastPerformance,
+  toNumber,
   toSessionInputMulti,
   todayIso,
   validationErrorMulti,
@@ -75,6 +76,82 @@ const recent = ref<SessionSummary[]>([])
 const recentError = ref<string | null>(null)
 const detail = ref<SessionDetail | null>(null)
 const detailError = ref<string | null>(null)
+
+// ---- 组间休息计时器（P9）：对标 Hevy / Strong 的自动休息倒计时 ----
+// 勾完一组就自动开始；可调 60/90/120 秒；可以 +30 秒或跳过；离开页面（组件卸载）清理定时器。
+const REST_PRESETS = [60, 90, 120] as const
+const restSeconds = ref(90)
+const restLeft = ref(0)
+const restRunning = ref(false)
+let restTimer: number | undefined
+
+function clearRestTimer() {
+  if (restTimer !== undefined) {
+    window.clearInterval(restTimer)
+    restTimer = undefined
+  }
+}
+
+function stopRest() {
+  clearRestTimer()
+  restRunning.value = false
+  restLeft.value = 0
+}
+
+function startRest() {
+  clearRestTimer()
+  restLeft.value = restSeconds.value
+  restRunning.value = true
+  restTimer = window.setInterval(() => {
+    if (restLeft.value <= 1) {
+      restLeft.value = 0
+      stopRest()
+      return
+    }
+    restLeft.value -= 1
+  }, 1000)
+}
+
+function addRest(seconds: number) {
+  if (!restRunning.value) return
+  restLeft.value += seconds
+}
+
+function setRestPreset(sec: number) {
+  restSeconds.value = sec
+}
+
+/** 倒计时显示为 mm:ss。 */
+function restClock(sec: number): string {
+  const m = Math.floor(sec / 60)
+  const ss = sec % 60
+  return `${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
+}
+
+/** 一组完成勾选状态变化时调用：勾上 → 开始休息；取消勾选不动计时器。 */
+function onCompletedChange(completed: boolean) {
+  if (completed) startRest()
+}
+
+// ---- 训练完成摘要（P9）：保存成功后展示这一场练了多少，然后清空草稿 ----
+const lastSummary = ref<{ exercises: number; sets: number; completedSets: number; volume: number } | null>(null)
+
+function summarizeDraft(items: DraftItem[]) {
+  let sets = 0
+  let completedSets = 0
+  let volume = 0
+  for (const it of items) {
+    for (const r of it.rows) {
+      sets += 1
+      if (!r.completed) continue
+      completedSets += 1
+      const w = toNumber(r.weight)
+      const reps = toNumber(r.repetitions)
+      if (w !== null && reps !== null) volume += w * reps
+    }
+  }
+  return { exercises: items.length, sets, completedSets, volume: Math.round(volume * 10) / 10 }
+}
 
 // ---- 动作详情抽屉（看做法） ----
 // 与「这次训练的历史详情」是两件事：那个叫 detail，这个叫 panelDetail。
@@ -138,7 +215,10 @@ watch(query, () => {
   searchTimer = window.setTimeout(() => void runSearch(), SEARCH_DEBOUNCE_MS)
 })
 
-onUnmounted(clearSearchTimer)
+onUnmounted(() => {
+  clearSearchTimer()
+  clearRestTimer()
+})
 
 function onMuscleChange() {
   clearSearchTimer()
@@ -219,6 +299,8 @@ async function save() {
       }),
     )
     savedSummary.value = `已记录：${result.exercises} 个动作 / ${result.sets} 组`
+    lastSummary.value = summarizeDraft(draft.value)
+    stopRest()
     // 清空草稿，但**保留肌群与搜索词**——下一场训练多半还是这几块肌肉
     draft.value = []
     title.value = ''
@@ -345,7 +427,15 @@ onMounted(() => {
               <td class="idx">{{ i + 1 }}</td>
               <td><input v-model="row.weight" class="weight" inputmode="decimal" /></td>
               <td><input v-model="row.repetitions" class="reps" inputmode="numeric" /></td>
-              <td><input v-model="row.completed" class="completed" type="checkbox" /></td>
+              <td>
+                <input
+                  v-model="row.completed"
+                  class="completed"
+                  type="checkbox"
+                  :aria-label="`第 ${i + 1} 组完成`"
+                  @change="onCompletedChange(row.completed)"
+                />
+              </td>
               <td><button type="button" class="remove" @click="removeRow(item, i)">删除</button></td>
             </tr>
           </tbody>
@@ -383,6 +473,42 @@ onMounted(() => {
 
     <p v-if="saveError" class="err save-error">{{ saveError }}</p>
     <p v-if="savedSummary" class="ok">{{ savedSummary }}</p>
+
+    <!-- P9：训练完成摘要（保存成功后显示这一场的数据；保留到下一次保存或刷新） -->
+    <div v-if="lastSummary !== null" class="workout-summary" role="status" aria-label="本次训练摘要">
+      <div class="ws-head">
+        <span class="ws-title">本次训练</span>
+        <button type="button" class="ws-close" aria-label="关闭摘要" @click="lastSummary = null">×</button>
+      </div>
+      <div class="ws-stats">
+        <div class="ws-stat"><b>{{ lastSummary.exercises }}</b><span>动作</span></div>
+        <div class="ws-stat"><b>{{ lastSummary.completedSets }}<small>/{{ lastSummary.sets }}</small></b><span>完成组 / 总组</span></div>
+        <div class="ws-stat"><b>{{ lastSummary.volume }}</b><span>总吨位 kg</span></div>
+      </div>
+    </div>
+
+    <!-- P9：组间休息计时器（浮在页面底部，勾选一组后出现） -->
+    <div v-if="restRunning" class="rest-timer" role="timer" aria-live="polite" aria-label="组间休息倒计时">
+      <div class="rt-main">
+        <span class="rt-label">组间休息</span>
+        <span class="rt-clock">{{ restClock(restLeft) }}</span>
+      </div>
+      <div class="rt-presets" role="group" aria-label="休息时长">
+        <button
+          v-for="sec in REST_PRESETS"
+          :key="sec"
+          type="button"
+          class="rt-preset"
+          :class="{ on: restSeconds === sec }"
+          :aria-pressed="restSeconds === sec"
+          @click="setRestPreset(sec)"
+        >{{ sec }}s</button>
+      </div>
+      <div class="rt-actions">
+        <button type="button" class="rt-add" @click="addRest(30)">+30 秒</button>
+        <button type="button" class="rt-skip" @click="stopRest">跳过</button>
+      </div>
+    </div>
 
     <!-- 3. 历史 -->
     <SessionList :sessions="recent" :error="recentError" @select="openDetail" />
@@ -493,4 +619,57 @@ select, input {
 
 .err { color: var(--danger); }
 .ok { color: var(--ok); }
+
+/* ── P9：训练完成摘要 ─────────────────────────────────────────── */
+.workout-summary {
+  margin-top: var(--gap-md);
+  padding: var(--gap-md);
+  border: var(--line-width) solid var(--line);
+  border-left: 3px solid var(--ok);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.ws-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--gap-sm); }
+.ws-title { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--eyebrow); font-weight: 600; }
+.ws-close { border: none; background: transparent; color: var(--text-dim); font-size: 16px; line-height: 1; padding: 2px 6px; cursor: pointer; }
+.ws-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap-md); }
+.ws-stat { display: flex; flex-direction: column; gap: 2px; }
+.ws-stat b { font-size: 24px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.ws-stat small { font-size: 12px; font-weight: 400; color: var(--text-dim); }
+.ws-stat span { font-size: 10px; color: var(--eyebrow); letter-spacing: 0.04em; }
+
+/* ── P9：组间休息计时器（sticky 在视口底部，不遮挡保存按钮太久） ── */
+.rest-timer {
+  position: sticky;
+  bottom: var(--gap-sm);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap-md);
+  margin-top: var(--gap-md);
+  padding: 10px var(--gap-md);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--pill);
+  color: var(--pill-ink);
+  box-shadow: 0 10px 28px rgba(26, 26, 26, 0.22);
+}
+.rt-main { display: flex; align-items: baseline; gap: var(--gap-sm); }
+.rt-label { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(246, 244, 239, 0.6); }
+.rt-clock { font-family: var(--mono); font-size: 26px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.rt-presets { display: flex; gap: 4px; }
+.rt-preset {
+  padding: 3px 9px; font-size: 11px; border-radius: 999px;
+  background: transparent; color: rgba(246, 244, 239, 0.72); border: 1px solid rgba(246, 244, 239, 0.25);
+}
+.rt-preset.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.rt-actions { display: flex; gap: var(--gap-sm); margin-left: auto; }
+.rt-add { background: transparent; color: var(--pill-ink); border: 1px solid rgba(246, 244, 239, 0.35); font-size: 12px; padding: 4px 10px; }
+.rt-add:hover { border-color: var(--accent); color: var(--accent); }
+.rt-skip { background: var(--accent); border-color: var(--accent); color: #fff; font-size: 12px; padding: 4px 12px; font-weight: 600; }
+@media (max-width: 560px) {
+  .rest-timer { gap: var(--gap-sm); }
+  .rt-actions { margin-left: 0; width: 100%; justify-content: flex-end; }
+}
 </style>

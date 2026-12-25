@@ -18,6 +18,7 @@ import CustomFoodForm from '../components/CustomFoodForm.vue'
 import { toImageDataUrl } from '../lib/image'
 import { chat } from '../api/agent'
 import { todayIso } from './training-form'
+import { getGoal, goalPercent, goalRemaining, goalTone, type DailyGoal, type GoalTone } from '../api/goals'
 import {
   draftGrams,
   draftItem,
@@ -166,6 +167,35 @@ const savedSummary = ref<string | null>(null)
 
 const daily = ref<DailyNutrition | null>(null)
 const dailyError = ref<string | null>(null)
+
+/** P9：每日营养目标（读不到按「没设」处理，不影响记录本身）。 */
+const goal = ref<DailyGoal | null>(null)
+const goalRows = computed(() => {
+  const g = goal.value
+  const n = daily.value?.nutrition
+  if (g === null || n === undefined) return []
+  const spec: Array<{ key: 'kcal' | 'protein' | 'carb' | 'fat'; label: string; unit: string; eaten: number; goal: number | null }> = [
+    { key: 'kcal', label: '热量', unit: '千卡', eaten: n.kcal, goal: g.kcal },
+    { key: 'protein', label: '蛋白', unit: '克', eaten: n.protein, goal: g.protein },
+    { key: 'carb', label: '碳水', unit: '克', eaten: n.carb, goal: g.carb },
+    { key: 'fat', label: '脂肪', unit: '克', eaten: n.fat, goal: g.fat },
+  ]
+  return spec.filter((r) => r.goal !== null).map((r) => ({
+    ...r,
+    pct: goalPercent(r.eaten, r.goal) ?? 0,
+    tone: goalTone(r.eaten, r.goal) as GoalTone,
+    remaining: goalRemaining(r.eaten, r.goal) ?? 0,
+  }))
+})
+const hasGoal = computed(() => goalRows.value.length > 0)
+
+async function loadGoal() {
+  try {
+    goal.value = await getGoal()
+  } catch {
+    goal.value = null
+  }
+}
 /** 改餐次 / 删除的失败原因。与加载失败分开放，否则一条错误会同时出现在两处。 */
 const actionError = ref<string | null>(null)
 const meals = ref<MealDetail[]>([])
@@ -351,6 +381,7 @@ function previewText(item: DraftItem): string {
 
 onMounted(() => {
   void loadDay()
+  void loadGoal()
 })
 </script>
 
@@ -379,6 +410,20 @@ onMounted(() => {
         <div class="macro"><b>{{ round1(daily?.nutrition.fat ?? 0) }}</b><span>脂肪 g</span></div>
         <div class="macro"><b>{{ round1(daily?.nutrition.carb ?? 0) }}</b><span>碳水 g</span></div>
       </div>
+    </div>
+
+    <!-- P9：设了每日目标才出现；没有目标不画任何进度（不编一个假目标出来）。 -->
+    <div v-if="!dailyError && hasGoal" class="goal-band" aria-label="今日目标进度">
+      <div v-for="r in goalRows" :key="r.key" class="goal-item" :class="[`tone-${r.tone}`, { main: r.key === 'kcal' }]">
+        <div class="gi-head">
+          <span class="gi-label">{{ r.label }}目标 {{ r.goal }} {{ r.unit }}</span>
+          <span class="gi-num">{{ round1(r.eaten) }} / {{ r.goal }} {{ r.unit }} · {{ r.remaining > 0 ? `还差 ${round1(r.remaining)}` : r.remaining < 0 ? `超出 ${round1(Math.abs(r.remaining))}` : '达标' }}</span>
+        </div>
+        <div class="gi-bar" role="progressbar" :aria-valuenow="r.pct" aria-valuemin="0" aria-valuemax="100" :aria-label="`${r.label}进度 ${r.pct}%`">
+          <i :style="{ width: r.pct + '%' }" />
+        </div>
+      </div>
+      <p class="goal-note">目标在「设置 → 每日目标」里改；进度只是参照，不是医疗建议。</p>
     </div>
 
     <div class="fields">
@@ -656,6 +701,22 @@ select, input {
   font-variant-numeric: tabular-nums;
 }
 .macro span { font-size: 10px; color: var(--eyebrow); }
+
+/* ── P9：目标进度带 ─────────────────────────────────────────── */
+.goal-band { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap-sm) var(--gap-md); margin: 0 0 var(--gap-md); }
+.goal-item { min-width: 0; }
+.gi-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.gi-label { font-size: 10px; letter-spacing: 0.04em; color: var(--eyebrow); text-transform: uppercase; }
+.gi-num { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.gi-bar { height: 5px; margin-top: 5px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
+.gi-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 420ms var(--ease-out); }
+.goal-item.main .gi-bar { height: 6px; }
+.goal-item.tone-near .gi-bar i { background: var(--ok); }
+.goal-item.tone-over .gi-bar i { background: var(--danger); }
+.goal-item.tone-near .gi-num { color: var(--ok); }
+.goal-item.tone-over .gi-num { color: var(--danger); }
+.goal-note { grid-column: 1 / -1; margin: 0; font-size: 10px; color: var(--eyebrow); }
+@media (max-width: 760px) { .goal-band { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .meal-block + .meal-block { margin-top: var(--gap-sm); padding-top: var(--gap-sm); border-top: 1px dashed var(--line); }
 

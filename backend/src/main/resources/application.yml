@@ -149,3 +149,36 @@ change:
       api-key: ${FILES_VISION_API_KEY:${DASHSCOPE_API_KEY:}}
       model: ${FILES_VISION_MODEL:qwen3-vl-plus}
       timeout-seconds: 60
+
+# ── P9：健康检查（上线前加固）─────────────────────────────────────
+# 现状问题：只打开 /actuator/health 且包含全部 indicator —— 邮件（SMTP）一不通，
+# 整个应用就是 503 DOWN；Dockerfile 的 HEALTHCHECK 正是 curl 这个地址，
+# 于是「邮件服务器抖了一下」会被 Docker 当成「应用挂了」。
+#
+# 现在的口径：
+#   /actuator/health            总览：db + 自带的 liveness/readiness（mail / redis 不再拖垮它）
+#   /actuator/health/liveness   进程活着（不查外部依赖）—— 给「要不要重启」用
+#   /actuator/health/readiness  能接流量：进程 + 数据库；Redis / 邮件是可选依赖
+#                               （CacheService、SmtpMailer 都自带降级），不算进 readiness
+#   mail / redis indicator 关掉：SMTP 是注册发码用的、Redis 关了应用照常跑，
+#   它们的健康不该决定整个应用是否「DOWN」。
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db
+  health:
+    mail:
+      enabled: false
+    redis:
+      enabled: false

@@ -122,4 +122,18 @@ h3 { font-size: 15px; }
 
 .err { color: var(--danger); }
 .dim { color: var(--text-dim); }
+
+/* P9：窄屏下四列（名称/组数/目标区间/状态）宽度不够，状态列被挤出右缘。
+   把目标区间与状态折到第二行：名称与组数在第一行，区间与状态在第二行右对齐。 */
+@media (max-width: 720px) {
+  .muscle {
+    grid-template-columns: 1fr auto;
+    gap: 2px var(--gap-sm);
+  }
+  .muscle .name { grid-column: 1; }
+  .muscle .sets { grid-column: 2; text-align: right; }
+  .muscle .target, .muscle .state { grid-column: auto; grid-row: 2; min-width: 0; font-size: 11px; text-align: left; }
+  .muscle .target { grid-column: 1; }
+  .muscle .state { grid-column: 2; text-align: right; }
+}
 </style>

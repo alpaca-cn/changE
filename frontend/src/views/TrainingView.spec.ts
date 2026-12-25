@@ -556,3 +556,94 @@ describe('训练记录页 · 看做法（详情抽屉接线）', () => {
   })
 })
 
+// ── P9：组间休息计时器 + 训练完成摘要 ────────────────────────────────
+
+describe('训练记录页 · 组间休息计时器', () => {
+  it('勾选一组后出现倒计时（默认 90 秒），取消勾选不停计时；可 +30 秒、可切换预设、可跳过', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountTraining()
+      await pickFirstExercise(wrapper)
+      expect(wrapper.find('.rest-timer').exists()).toBe(false)
+
+      await wrapper.findAll('.completed')[0].setValue(true)
+      const bar = wrapper.find('.rest-timer')
+      expect(bar.exists()).toBe(true)
+      expect(bar.find('.rt-clock').text()).toBe('01:30')
+      // 默认选中 90s 预设
+      expect(wrapper.findAll('.rt-preset').map((b) => b.text())).toEqual(['60s', '90s', '120s'])
+      expect(wrapper.find('.rt-preset.on').text()).toBe('90s')
+
+      vi.advanceTimersByTime(2000)
+      await flushPromises()
+      expect(wrapper.find('.rt-clock').text()).toBe('01:28')
+
+      await wrapper.find('.rt-add').trigger('click')
+      expect(wrapper.find('.rt-clock').text()).toBe('01:58')
+
+      await wrapper.findAll('.rt-preset')[2].trigger('click')
+      expect(wrapper.find('.rt-preset.on').text()).toBe('120s')
+
+      await wrapper.find('.rt-skip').trigger('click')
+      expect(wrapper.find('.rest-timer').exists()).toBe(false)
+
+      // 跳过后再勾下一组（第一组取消再勾上）会重新开始
+      await wrapper.findAll('.completed')[0].setValue(false)
+      await wrapper.findAll('.completed')[0].setValue(true)
+      expect(wrapper.find('.rt-clock').text()).toBe('02:00')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('倒计时归零后自动隐藏', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountTraining()
+      await pickFirstExercise(wrapper)
+      // 计时器还没出现时不能先选预设：先勾一组让计时器出现，再选 60s；倒计时会从当前剩余继续，不重置
+      await wrapper.findAll('.completed')[0].setValue(true)
+      await wrapper.findAll('.rt-preset')[0].trigger('click') // 只改预设时长，当前这次倒计时仍是 90s
+      await wrapper.findAll('.completed')[0].setValue(true)
+      expect(wrapper.find('.rt-clock').text()).toBe('01:30')
+      vi.advanceTimersByTime(90_000)
+      await flushPromises()
+      expect(wrapper.find('.rest-timer').exists()).toBe(false)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('训练记录页 · 训练完成摘要', () => {
+  it('保存成功后显示摘要：动作数、完成组/总组、总吨位；未勾的组不计入吨位', async () => {
+    const wrapper = await mountTraining()
+    await pickFirstExercise(wrapper)
+    const weights = wrapper.findAll('.weight')
+    const reps = wrapper.findAll('.reps')
+    await weights[0].setValue('60')
+    await reps[0].setValue('8')
+    await weights[1].setValue('65')
+    await reps[1].setValue('6')
+    // 只勾第一组
+    await wrapper.findAll('.completed')[0].setValue(true)
+    await wrapper.find('.primary').trigger('click')
+    await flushPromises()
+
+    const summary = wrapper.find('.workout-summary')
+    expect(summary.exists()).toBe(true)
+    const stats = summary.findAll('.ws-stat').map((s) => s.text())
+    expect(stats[0]).toContain('1')
+    expect(stats[0]).toContain('动作')
+    expect(stats[1]).toContain('1')
+    expect(stats[1]).toMatch(/\/\d+/) // 完成组 / 总组（夹具上次 3 组）
+    expect(stats[1]).toContain('1/3')
+    // 60×8 = 480；没勾的 65×6 不算
+    expect(stats[2]).toContain('480')
+    // 摘要可以关掉
+    await summary.find('.ws-close').trigger('click')
+    expect(wrapper.find('.workout-summary').exists()).toBe(false)
+  })
+})

@@ -32,11 +32,14 @@ function dispatch(map: Record<string, Reply>) {
 }
 
 /** 正常的三个端点。 */
+const EMPTY_GOAL = { kcal: null, protein: null, carb: null, fat: null, updatedAt: null }
+
 function okMap(overrides: Record<string, Reply> = {}): Record<string, Reply> {
   return {
     '/api/volume/weekly': { status: 200, body: WEEKLY_17 },
     '/api/sessions/recent': { status: 200, body: RECENT },
     '/api/nutrition/daily': { status: 200, body: DAILY },
+    '/api/goals': { status: 200, body: EMPTY_GOAL },
     ...overrides,
   }
 }
@@ -262,5 +265,44 @@ describe('今日页 · 今天吃了多少', () => {
     // 训练那两块照常
     expect(wrapper.find('.volume').text()).toContain('胸部')
     expect(wrapper.find('.sessions').text()).toContain('胸 + 三头')
+  })
+})
+
+// ── P9：每日目标进度 ────────────────────────────────────────────────
+
+describe('今日页 · 每日目标进度', () => {
+  const GOAL = { kcal: 2000, protein: 140, carb: 240, fat: 65, updatedAt: '2026-12-25T20:00:00' }
+
+  it('设了目标才画进度：热量还差多少、三项宏量各一条', async () => {
+    const { wrapper } = await mountToday(okMap({ '/api/goals': { status: 200, body: GOAL } }))
+    const box = wrapper.find('.goal-progress')
+    expect(box.exists()).toBe(true)
+    expect(box.find('.goal-label').text()).toContain('热量目标 2000 千卡')
+    // DAILY fixture 的热量若低于目标 → 文案「还差」；否则「超出」；这里只断言两种之一出现
+    expect(box.find('.goal-remain').text()).toMatch(/还差|超出|正好达标/)
+    expect(box.findAll('.goal-macro')).toHaveLength(3)
+    for (const bar of box.findAll('.goal-bar, .gm-bar')) {
+      const w = bar.find('.goal-fill, i').attributes('style') ?? ''
+      expect(w).toMatch(/width: \d+%/)
+    }
+  })
+
+  it('没设目标（四项全 null）时不画进度条——不编一个假目标', async () => {
+    const { wrapper } = await mountToday(okMap())
+    expect(wrapper.find('.goal-progress').exists()).toBe(false)
+  })
+
+  it('只设了热量、没设宏量：只画热量一条，不画三个 0 目标', async () => {
+    const { wrapper } = await mountToday(okMap({ '/api/goals': { status: 200, body: { ...GOAL, protein: null, carb: null, fat: null } } }))
+    expect(wrapper.find('.goal-progress').exists()).toBe(true)
+    expect(wrapper.findAll('.goal-macro')).toHaveLength(0)
+  })
+
+  it('目标读取失败：当作没设处理，今天吃了多少照常显示', async () => {
+    const { wrapper } = await mountToday(okMap({ '/api/goals': 'reject' }))
+    expect(wrapper.find('.goal-progress').exists()).toBe(false)
+    expect(wrapper.find('.intake-card .big').exists()).toBe(true)
+    expect(wrapper.find('.intake-card .big').text()).not.toBe('')
+    expect(JSON.parse(DAILY).nutrition.kcal).toBeGreaterThan(0)
   })
 })

@@ -306,4 +306,14 @@ path {
   stroke: var(--accent);
   stroke-width: 0.4;
 }
+
+/* P9：窄屏（侧栏收成 72px 轨道后工作区只有约 306px）两面并排各 156px 会横向溢出。
+   高度按比例收小，两个人形仍然等高、同比例，不裁切。 */
+@media (max-width: 900px) {
+  .body-map { gap: var(--gap-sm); justify-content: center; }
+  .figure { height: 340px; }
+}
+@media (max-width: 420px) {
+  .figure { height: 300px; }
+}
 </style>

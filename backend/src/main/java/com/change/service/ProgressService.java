@@ -171,6 +171,94 @@ public class ProgressService {
     }
 
     /**
+     * 一个动作的个人纪录（P9）。
+     *
+     * <p><b>口径</b>（与进步曲线共用 {@link OneRepMax}，不重写公式）：
+     * <ul>
+     *   <li>{@code bestE1rm}：历史已完成组里估算 1RM 的最大值；估不出（全是 12 次以上或 0 重量）时为 null。</li>
+     *   <li>{@code bestE1rmDate}：上面那个最大值**第一次**被做到的那天（并列取更早的一天；
+     *       纪录的意义是「你第一次做到它是什么时候」）。</li>
+     *   <li>{@code bestWeight}：历史已完成组里最大的重量（原始事实）；{@code bestWeightReps} 是那一组的次数。</li>
+     *   <li>{@code bestWeightDate}：最大重量**第一次**被做到的那天。</li>
+     *   <li>{@code bestVolume}：单次训练日里该动作吨位（Σ 重量×次数）的最大值及那天；没有已完成的有重量组时为 null。</li>
+     *   <li>{@code sessions}：练过这个动作的训练日数（只算这一天有已完成、有重量、有次数的组）。</li>
+     * </ul>
+     *
+     * <p>只看**已完成**的组（{@code completed = 1}），与进步曲线一致：没打勾的是「还没做」。
+     * 只用当前用户自己的数据（SQL 里带 {@code ws.user_id = ?}）。
+     */
+    public record PersonalRecords(long exerciseId, String nameEn, String nameZh,
+                                  Double bestE1rm, LocalDate bestE1rmDate,
+                                  Double bestWeight, Integer bestWeightReps, LocalDate bestWeightDate,
+                                  Double bestVolume, LocalDate bestVolumeDate,
+                                  int sessions) {}
+
+    /**
+     * 个人纪录。**不缓存**：一次取回该动作全部已完成的组，在 Java 里一次扫完
+     * （与 compute 同一套数据形状；点数是训练日数，扫一遍很便宜，而 PR 需要「第一次做到」的日期，
+     * 用缓存反而要处理「写训练后失效」之外的另一层版本问题）。
+     *
+     * @throws ResponseStatusException 动作不存在（404）
+     */
+    public PersonalRecords personalRecords(long exerciseId) {
+        Exercise exercise = exercises.findById(exerciseId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "找不到这个动作: " + exerciseId));
+        long userId = com.change.security.CurrentUser.requireId();
+
+        // 按日期升序：遇到「严格更好」才更新，并列时保留更早的那次 → 天然得到「第一次做到」
+        Map<LocalDate, List<OneRepMax.Set>> byDay = new LinkedHashMap<>();
+        double[] bestWeight = {Double.NEGATIVE_INFINITY};
+        int[] bestWeightReps = {0};
+        LocalDate[] bestWeightDate = {null};
+        double[] bestVolume = {Double.NEGATIVE_INFINITY};
+        LocalDate[] bestVolumeDate = {null};
+        int[] sessionCount = {0};
+
+        jdbc.query(PROGRESS_SQL, rs -> {
+            LocalDate date = com.change.config.SqlReads.toLocalDate(rs.getObject("session_date"));
+            double weight = rs.getDouble("weight");
+            int repetitions = rs.getInt("repetitions");
+            byDay.computeIfAbsent(date, d -> new ArrayList<>()).add(new OneRepMax.Set(weight, repetitions));
+            if (weight > bestWeight[0]) {
+                bestWeight[0] = weight;
+                bestWeightReps[0] = repetitions;
+                bestWeightDate[0] = date;
+            }
+        }, exercise.id, userId, null, null, null, null);
+
+        Double bestE1rm = null;
+        LocalDate bestE1rmDate = null;
+        for (Map.Entry<LocalDate, List<OneRepMax.Set>> entry : byDay.entrySet()) {
+            List<OneRepMax.Set> sets = entry.getValue();
+            sessionCount[0]++;
+            OptionalDouble dayBest = OneRepMax.bestOf(sets);
+            if (dayBest.isPresent() && (bestE1rm == null || dayBest.getAsDouble() > bestE1rm)) {
+                bestE1rm = dayBest.getAsDouble();
+                bestE1rmDate = entry.getKey();
+            }
+            double volume = 0.0;
+            for (OneRepMax.Set set : sets) {
+                volume += set.weight() * set.repetitions();
+            }
+            if (volume > bestVolume[0]) {
+                bestVolume[0] = volume;
+                bestVolumeDate[0] = entry.getKey();
+            }
+        }
+        if (bestWeight[0] == Double.NEGATIVE_INFINITY) {
+            bestWeight[0] = 0;
+        }
+        return new PersonalRecords(exercise.id, exercise.nameEn, exercise.nameZh,
+                bestE1rm, bestE1rmDate,
+                bestWeight[0] <= 0 ? null : bestWeight[0],
+                bestWeightReps[0] == 0 ? null : bestWeightReps[0], bestWeightDate[0],
+                bestVolume[0] == Double.NEGATIVE_INFINITY || bestVolume[0] <= 0 ? null : bestVolume[0],
+                bestVolumeDate[0],
+                sessionCount[0]);
+    }
+
+    /**
      * 一个动作的进步曲线。
      *
      * <p>动作是否存在每次都查（单行主键查找，代价可忽略）：这样「动作被删掉」立刻是 404，

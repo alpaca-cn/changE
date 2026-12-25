@@ -36,6 +36,17 @@ public class ProgressController {
      * 那天的组全都估不出 1RM 时 `e1rm` 是 null（点仍然在），
      * `maxWeight` / `totalVolume` 照常给值。
      */
+    /**
+     * 一个动作的个人纪录（P9）：估算 1RM 最高、最大重量、单次最大吨位与各自的日期。
+     *
+     * <p>固定路径 {@code /personal-records} 放在 {@code /{exerciseId}} 之前声明只是可读性；
+     * Spring 的路径变量是数字时优先匹配字面量，不会把 "personal-records" 当成 exerciseId。
+     */
+    @GetMapping("/personal-records")
+    public ProgressService.PersonalRecords personalRecords(@RequestParam long exerciseId) {
+        return progress.personalRecords(exerciseId);
+    }
+
     @GetMapping("/{exerciseId}")
     public ProgressService.ExerciseProgress progress(
             @PathVariable long exerciseId,

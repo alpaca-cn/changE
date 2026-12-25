@@ -62,7 +62,9 @@ class SchemaTest {
             "photo", "body_metric", "chat_session", "chat_message", "change_log",
             "app_user",
             // V15：知识库
-            "kb_library", "kb_document"
+            "kb_library", "kb_document",
+            // V18：每日营养目标（每人一行）
+            "user_goal"
     );
 
     @Test
@@ -192,8 +194,11 @@ class SchemaTest {
                 "id", "library_id", "user_id", "upload_id", "file_name", "file_size",
                 "content_type", "object_key", "status", "part_count", "chunk_count",
                 "error", "created_at"));
+        // V18：每日营养目标。四项都可空（null = 没设这一项）。
+        expectedColumns.put("user_goal", List.of(
+                "id", "user_id", "kcal", "protein", "carb", "fat", "updated_at"));
         assertThat(expectedColumns.keySet())
-                .as("列快照必须覆盖全部十八张表")
+                .as("列快照必须覆盖全部十九张表")
                 .containsExactlyInAnyOrderElementsOf(EXPECTED);
 
         expectedColumns.forEach((table, columns) ->
@@ -240,9 +245,11 @@ class SchemaTest {
         expectedNotNull.put("kb_document", List.of(
                 "library_id", "user_id", "upload_id", "file_name", "file_size",
                 "object_key", "status", "part_count", "chunk_count", "created_at"));
+        // V18：user_id 非空（每人一行）、updated_at 非空；四个目标值可空 = 没设。
+        expectedNotNull.put("user_goal", List.of("user_id", "updated_at"));
 
         assertThat(expectedNotNull.keySet())
-                .as("NOT NULL 快照必须覆盖全部十八张表")
+                .as("NOT NULL 快照必须覆盖全部十九张表")
                 .containsExactlyInAnyOrderElementsOf(EXPECTED);
 
         expectedNotNull.forEach((table, columns) ->
@@ -311,6 +318,8 @@ class SchemaTest {
         expected.put("ix_kb_document_library", "NOT UNIQUE");
         expected.put("ix_kb_document_user", "NOT UNIQUE");
         expected.put("ux_kb_document_upload", "UNIQUE");
+        // V18：每人只能有一条目标（并发保存不出两行）。
+        expected.put("ux_user_goal_user", "UNIQUE");
 
         assertThat(businessIndexes())
                 .as("业务索引清单（名字 + 唯一性 + 是否部分索引，多一个少一个都要红）")
@@ -476,6 +485,18 @@ class SchemaTest {
                 collapseWhitespace("chunk_count  INTEGER NOT NULL DEFAULT 0"));
         assertThat(indexDdl("ux_kb_document_upload"))
                 .contains(collapseWhitespace("ON kb_document(upload_id)"));
+
+        // ── V18：每日营养目标 ─────────────────────────────────────
+        // 范围 CHECK：负数/离谱大数在 DB 层也进不去（服务层先给中文原因）。
+        assertThat(ddlOf("user_goal")).contains(collapseWhitespace(
+                "CHECK (kcal IS NULL OR (kcal >= 0 AND kcal <= 10000))"));
+        assertThat(ddlOf("user_goal")).contains(collapseWhitespace(
+                "CHECK (protein IS NULL OR (protein >= 0 AND protein <= 1000))"));
+        // 外键级联：账号被物理删除（目前没有入口，但机制在）时目标一并清掉，不留孤儿。
+        assertThat(ddlOf("user_goal")).contains(collapseWhitespace(
+                "user_id       INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,"));
+        assertThat(indexDdl("ux_user_goal_user"))
+                .contains(collapseWhitespace("ON user_goal(user_id)"));
     }
 
     /**

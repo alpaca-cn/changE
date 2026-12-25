@@ -10,6 +10,8 @@ import {
   type BackupInfo,
 } from '../api/backup'
 import { currentUser } from '../stores/session'
+import GoalEditor from '../components/GoalEditor.vue'
+import { getGoal, type DailyGoal } from '../api/goals'
 import { LLM_PROVIDERS, providerById } from './llm-providers'
 
 /**
@@ -24,6 +26,21 @@ import { LLM_PROVIDERS, providerById } from './llm-providers'
 const config = ref<AgentConfig | null>(null)
 const loadingConfig = ref(true)
 const isAdmin = computed(() => currentUser.value?.role === 'ADMIN')
+
+// P9：每日营养目标（每个用户自己的，普通用户也可改）。放在设置页最上面一节。
+const goal = ref<DailyGoal | null>(null)
+const goalError = ref<string | null>(null)
+const goalEditor = ref<{ reload(): Promise<void> } | null>(null)
+async function loadGoal() {
+  try {
+    goal.value = await getGoal()
+    goalError.value = null
+  } catch (e) {
+    goalError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+function onGoalSaved(g: DailyGoal) { goal.value = g }
+function onGoalCleared() { goal.value = null; void loadGoal() }
 
 // 服务商预设：换模型时不用自己记接口地址和型号名（各家路径都不一样）
 /** 当前选中的预设 id。「自定义」时是 'custom'。 */
@@ -196,6 +213,7 @@ async function makeBackup() {
 onMounted(() => {
   void load()
   void loadBackups()
+  void loadGoal()
 })
 </script>
 
@@ -203,6 +221,22 @@ onMounted(() => {
   <section class="page">
     <p class="eyebrow">我的</p>
     <h2>设置</h2>
+
+    <!-- P9：每日目标。每个用户自己的，普通用户也能改（与管理员模型配置无关）。 -->
+    <section class="block goal-block">
+      <h3>每日目标</h3>
+      <p class="hint">
+        设了之后，「今日」与「饮食记录」页会显示今天离目标还差多少。全部留空 = 不设（不画进度条）。
+      </p>
+      <p v-if="goalError" class="err">{{ goalError }}</p>
+      <GoalEditor
+        v-else
+        ref="goalEditor"
+        :goal="goal"
+        @saved="onGoalSaved"
+        @cleared="onGoalCleared"
+      />
+    </section>
 
     <section class="block">
       <h3>模型</h3>

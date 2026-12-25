@@ -26,8 +26,19 @@ type Rule = [Matcher, Reply]
 const on = (method: string, path: string) => (r: Req) =>
   r.method === method && (r.path === path || r.path.startsWith(`${path}?`))
 
-/** `GET /api/progress/{exerciseId}`——路径里带 id，不能按 `/api/progress` 前缀匹配。 */
-const onProgress = (r: Req) => r.method === 'GET' && r.path.startsWith('/api/progress/')
+/** `GET /api/progress/{exerciseId}`——路径里带 id，不能按 `/api/progress` 前缀匹配。
+ *  P9：`/api/progress/personal-records?exerciseId=` 是另一个端点，不能算进曲线请求。 */
+const onProgress = (r: Req) =>
+  r.method === 'GET' && r.path.startsWith('/api/progress/') && !r.path.startsWith('/api/progress/personal-records')
+
+/** P9：个人纪录的默认应答（三道测试造的点集里 1RM 最高 76、最大重量 70、单次最大吨位 660）。 */
+const PR = JSON.stringify({
+  exerciseId: 10521, nameEn: 'ZZ Progress Http Bench', nameZh: null,
+  bestE1rm: 76, bestE1rmDate: '2026-10-14',
+  bestWeight: 70, bestWeightReps: 8, bestWeightDate: '2026-10-15',
+  bestVolume: 660, bestVolumeDate: '2026-10-14', sessions: 3,
+})
+const onPr = (r: Req) => r.method === 'GET' && r.path.startsWith('/api/progress/personal-records')
 
 function dispatch(rules: Rule[]) {
   invokeMock.mockReset()
@@ -81,6 +92,7 @@ function baseRules(overrides: Rule[] = []): Rule[] {
     ...overrides,
     [on('GET', '/api/exercises'), { status: 200, body: EXERCISES }],
     [onProgress, { status: 200, body: PROGRESS_THREE_DAYS }],
+    [onPr, { status: 200, body: PR }],
     // 这一页现在还会拉身体数据（与动作曲线并列的独立一块）。
     // 空数组是它的正常空态——不给这条默认值的话，缺应答会抛错，
     // 于是「还没选动作时页面不该有红字」那条断言会被身体数据那块拖红。
@@ -313,7 +325,8 @@ describe('进步曲线页 · 动作选择器', () => {
     // 选中后按那个 id 取曲线
     await buttons[0].trigger('click')
     await flushPromises()
-    const calls = reqs().filter((r) => r.path.startsWith('/api/progress/'))
+    // P9：选中动作会并行取曲线 + 个人纪录（两个 /api/progress/* 请求）；这里只数曲线那一个
+    const calls = reqs().filter((r) => r.path.startsWith('/api/progress/') && !r.path.startsWith('/api/progress/personal-records'))
     expect(calls).toHaveLength(1)
     expect(calls[0].path).toBe('/api/progress/10521')
   })
@@ -328,5 +341,48 @@ describe('进步曲线页 · 视觉 token', () => {
 
     const tokenUses = progressViewSource.match(/var\(--[a-z0-9-]+\)/g) ?? []
     expect(tokenUses.length).toBeGreaterThanOrEqual(20)
+  })
+})
+
+// ── P9：个人纪录卡片 ────────────────────────────────────────────────
+
+describe('进步曲线页 · 个人纪录', () => {
+  it('选动作后展示三项纪录（1RM / 最大重量 / 单次最大吨位）与首次日期', async () => {
+    const wrapper = await mountProgress()
+    await pickBench(wrapper)
+    const cards = wrapper.findAll('.pr-card')
+    expect(cards).toHaveLength(3)
+    expect(cards[0].text()).toContain('估算 1RM 最高')
+    expect(cards[0].text()).toContain('76')
+    expect(cards[0].text()).toContain('首次做到 2026-10-14')
+    expect(cards[1].text()).toContain('最大重量')
+    expect(cards[1].text()).toContain('70')
+    expect(cards[1].text()).toContain('那一组做了 8 次')
+    expect(cards[2].text()).toContain('单次最大吨位')
+    expect(cards[2].text()).toContain('660')
+  })
+
+  it('估不出 1RM 的动作：只显示有值的那几项，不显示 0 的假纪录', async () => {
+    const pr = JSON.stringify({
+      exerciseId: 10521, nameEn: 'X', nameZh: null,
+      bestE1rm: null, bestE1rmDate: null,
+      bestWeight: 25, bestWeightReps: 15, bestWeightDate: '2026-10-15',
+      bestVolume: 375, bestVolumeDate: '2026-10-15', sessions: 2,
+    })
+    const wrapper = await mountProgress(baseRules([[onPr, { status: 200, body: pr }]]))
+    await pickBench(wrapper)
+    const cards = wrapper.findAll('.pr-card')
+    expect(cards).toHaveLength(2)
+    expect(wrapper.find('[data-pr="e1rm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-pr="weight"]').text()).toContain('25')
+  })
+
+  it('个人纪录取不到：曲线照常画，只多一句提示', async () => {
+    const wrapper = await mountProgress(baseRules([[onPr, 'reject']]))
+    await pickBench(wrapper)
+    expect(wrapper.findAll('.pr-card')).toHaveLength(0)
+    expect(wrapper.find('.pr-err').text()).toContain('个人纪录这次没取到')
+    // 三条曲线仍然在
+    expect(wrapper.findAll('.chart')).toHaveLength(3)
   })
 })

@@ -57,6 +57,7 @@ function baseRules(overrides: Rule[] = []): Rule[] {
   return [
     ...overrides,
     [on('GET', '/api/nutrition/daily'), { status: 200, body: DAILY }],
+    [on('GET', '/api/goals'), { status: 200, body: { kcal: null, protein: null, carb: null, fat: null, updatedAt: null } }],
     [on('GET', '/api/meals'), { status: 200, body: `[${MEAL_DETAIL}]` }],
     [(r) => r.method === 'GET' && r.path.startsWith('/api/foods'), { status: 200, body: FOOD_RICE }],
     [on('POST', '/api/meals'), { status: 200, body: { mealId: 1, items: 1, nutrition: JSON.parse(DAILY).nutrition } }],
@@ -510,5 +511,42 @@ describe('饮食记录页 · 拍照记这一餐', () => {
 
     expect(wrapper.find('.err').text()).toContain('配置')
     expect(wrapper.find('.photo-reply').exists()).toBe(false)
+  })
+})
+
+// ── P9：每日目标进度带 ──────────────────────────────────────────────
+
+describe('饮食页 · 每日目标进度', () => {
+  const GOAL = { kcal: 2000, protein: 140, carb: 240, fat: 65, updatedAt: '2026-12-25T20:00:00' }
+
+  it('设了目标：顶部出现目标进度带，热量 + 三项宏量，各有进度条与 aria', async () => {
+    const wrapper = await mountDiet(baseRules([[on('GET', '/api/goals'), { status: 200, body: GOAL }]]))
+    const band = wrapper.find('.goal-band')
+    expect(band.exists()).toBe(true)
+    const items = band.findAll('.goal-item')
+    expect(items).toHaveLength(4)
+    expect(items[0].text()).toContain('热量目标 2000 千卡')
+    expect(items[0].attributes('class')).toContain('main')
+    const bar = items[0].find('.gi-bar')
+    expect(bar.attributes('role')).toBe('progressbar')
+    expect(Number(bar.attributes('aria-valuenow'))).toBeGreaterThanOrEqual(0)
+  })
+
+  it('没设目标：不出现进度带', async () => {
+    const wrapper = await mountDiet(baseRules())
+    expect(wrapper.find('.goal-band').exists()).toBe(false)
+  })
+
+  it('目标读取失败：不影响记一餐（进度带不出现，搜索仍可用）', async () => {
+    const wrapper = await mountDiet(baseRules([[on('GET', '/api/goals'), 'reject']]))
+    expect(wrapper.find('.goal-band').exists()).toBe(false)
+    expect(wrapper.find('.stat-band').exists()).toBe(true)
+    expect(wrapper.find('.query').exists()).toBe(true)
+  })
+
+  it('只设了蛋白目标：只画蛋白一条', async () => {
+    const wrapper = await mountDiet(baseRules([[on('GET', '/api/goals'), { status: 200, body: { ...GOAL, kcal: null, carb: null, fat: null } }]]))
+    expect(wrapper.findAll('.goal-item')).toHaveLength(1)
+    expect(wrapper.find('.goal-item').text()).toContain('蛋白目标 140 克')
   })
 })
